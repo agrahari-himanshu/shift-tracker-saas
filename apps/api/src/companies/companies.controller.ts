@@ -11,8 +11,7 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../common/tenant/tenant.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
-import { CurrentUser, AuthenticatedUser } from '../common/decorators/current-user.decorator';
+import { Roles, CurrentUser, AuthenticatedUser } from '@shift-tracker/decorators';
 import { CompaniesService } from './companies.service';
 import { RateLimiterService } from '@shift-tracker/rate-limiter';
 import { Audit } from '../audit-log/audit.decorator';

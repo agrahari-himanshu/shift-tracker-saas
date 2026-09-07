@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { AuthenticatedUser } from '../common/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '@shift-tracker/decorators';
 
 /**
  * The single place role comparisons happen (FDD §7.4). `RolesGuard` and controllers never

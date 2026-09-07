@@ -3,7 +3,7 @@ import * as bcrypt from 'bcrypt';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { CompanySuspendedException, InviteExpiredOrConsumedException, LastOwnerCannotBeRemovedException } from '../common/exceptions/domain.exceptions';
+import { CompanySuspendedException, InviteExpiredOrConsumedException, LastOwnerCannotBeRemovedException } from '@shift-tracker/exceptions';
 import { tenantContextStorage } from '../common/tenant/tenant-context';
 import { AuditLogService } from '../audit-log/audit-log.service';
 

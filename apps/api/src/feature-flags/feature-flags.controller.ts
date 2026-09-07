@@ -5,7 +5,7 @@ import { SetFeatureFlagRequestDto, EffectiveFeatureFlagResponseDto } from '@shif
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PlatformAdminGuard } from '../platform-admin/platform-admin.guard';
 import { FeatureFlagService } from './feature-flag.service';
-import { CurrentUser, AuthenticatedUser } from '../common/decorators/current-user.decorator';
+import { CurrentUser, AuthenticatedUser } from '@shift-tracker/decorators';
 import { tenantContextStorage } from '../common/tenant/tenant-context';
 import { Audit } from '../audit-log/audit.decorator';
 import { AuditLogInterceptor } from '../audit-log/audit-log.interceptor';

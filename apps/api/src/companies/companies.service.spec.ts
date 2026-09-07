@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { CompaniesService } from './companies.service';
-import { LastOwnerCannotBeRemovedException } from '../common/exceptions/domain.exceptions';
+import { LastOwnerCannotBeRemovedException } from '@shift-tracker/exceptions';
 
 function makePrismaStub(memberships: Array<{ id: string; companyId: string; role: string }>) {
   return {
