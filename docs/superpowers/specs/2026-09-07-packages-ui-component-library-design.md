@@ -42,19 +42,19 @@ Self-contained primitives, each wrapping one MUI component with Marine Design Sy
 |---|---|---|---|
 | `Button` | Atoms/Button | `Button/` | ✅ exists |
 | `TextField` | Atoms/Input | `Input/`, `InputComponent/` | ✅ exists (covers base Input) |
-| `Checkbox` | Atoms/Checkbox | `Checkbox/`, `SingleCheck/` | New |
-| `RadioButton` / `RadioCard` | Atoms/Radio Button, Radio Card | `RadioButton/`, `RadioCard/` | New |
-| `Switch` | Atoms/Switch | `Switch/`, `Toggle/` | New |
-| `Chip` | Atoms/Chip (status/pill/financial variants) | `Chip/`, `Tag/` | New — supersedes `StatusBadge` (becomes `variant="status"` preset) |
-| `Tooltip` | Atoms/Tooltip | `Tooltip/`, `ErrorTooltip/` | New |
-| `Toast` | Atoms/Toast Notification | (no direct match — build from `marine-design-system.md` §Toast Notification spec) | New |
-| `Label` | Atoms/Input → ExternalLabel | `Label/`, `ExternalLabel/` | New |
+| `Checkbox` | Atoms/Checkbox | `Checkbox/`, `SingleCheck/` | New — backs `DataTable`'s multiselect variant (bulk device revoke, bulk staff actions) |
+| `Switch` | Atoms/Switch | `Switch/`, `Toggle/` | New — backs `CompanyFeatureFlag.enabled` toggle (FDD §5, `web-platform`-only) |
+| `Chip` | Atoms/Chip (status/pill/financial variants) | `Chip/`, `Tag/` | New — supersedes `StatusBadge` (becomes `variant="status"` preset); backs `Company.status`, `Shift.source`/`ShiftSourceBadge`, feature-flag enabled/disabled display |
+| `Tooltip` | Atoms/Tooltip | `Tooltip/`, `ErrorTooltip/` | New — backs `TimeLogRow`'s tooltip over `adjustmentPolicySnapshot` (FRONTEND_TECHNICAL_DESIGN §3.2) |
+| `Toast` | Atoms/Toast Notification | (no direct match — build from `marine-design-system.md` §Toast Notification spec) | New — backs the already-planned `useToast`/`ToastHost` (§4.1) |
+| `Label` | Atoms/Input → ExternalLabel | `Label/`, `ExternalLabel/` | New — foundational for every labeled field |
 | `Link` | Not in design doc; generic atom for Marine-token underline/color | `Link/` | New |
-| `Loader` | Implicit (Button loading state, Table toolbar) | `Loader/`, `CircularLoadingProgress/` | New |
+| `Loader` | Implicit (Button loading state, async list/table states) | `Loader/`, `CircularLoadingProgress/` | New |
 | `Box` | Thin themed re-export of MUI `Box` | `Box/` | New |
-| `Divider` | Not explicitly called out but used throughout organisms | `Divider/` | New — small addition, needed by `Card`/`ContentCard` |
-| `IconButton` | Implicit (kebab menus, drawer close) | `IconButton/` | New |
-| `ColorPicker` | No visual spec in design doc | `ColorPicker/` | New — **flagged**: build against reference impl directly since no Marine spec exists; revisit tokens later if design system adds one |
+| `Divider` | Not explicitly called out but used throughout organisms | `Divider/` | New — needed by `Card`/`ContentCard` |
+| `IconButton` | Implicit — required to build `ContentCard`'s kebab-menu variant (Organisms/Content Card, kept in §5) and `Menu`'s trigger | `IconButton/` | New |
+
+**Removed after checking against FDD/TDD** — no requirement anywhere in either doc: `RadioButton`/`RadioCard` (every enum-style choice cited in the docs — `PayrollAdjustmentPolicy.scope`, `roundingDirection` — is described as a "scope toggle," pointing at `ToggleButtonGroup`, not radio inputs), `ColorPicker` (no theming/color-customization feature exists anywhere in the FDD, and no Marine visual spec exists for it either — removing rather than building against an ungrounded reference).
 
 ## 4. Molecules Tier
 
@@ -62,30 +62,20 @@ Compositions of atoms — still pure, multi-part.
 
 | Component | Design-system source | Reference impl | Status |
 |---|---|---|---|
-| `InputWithLabel` | Atoms/Input usage pattern | `InputWithLabel/` | New |
-| `InputGroup` | Implicit (Quantity Stepper layout) | `InputGroup/` | New |
-| `InputPassword` | Input variant w/ visibility toggle | `InputPassword/` | New |
-| `InputHelper` | Atoms/Input → InputHelper | `InputHelper/` | New |
-| `InputInsertionModal` | No dedicated design-doc section | `InputInsertionModal/` | New — kept as reference impl names it, rather than forcing a composition |
-| `PhoneInput` | Molecules/Phone Input | `PhoneInput/` | New |
-| `SearchInput` (+ autocomplete) | Molecules/Search Input with Icon, Autocomplete Search | `AutoCompleteSearch/` | New |
-| `Dropdown` / `DropdownMulti` / `DropdownWithLabel` | Molecules/Dropdown | `Dropdown/`, `DropdownMulti/`, `DropdownWithLabel/`, `NestedDropdown/` | New |
+| `InputWithLabel` | Atoms/Input usage pattern | `InputWithLabel/` | New — generic labeled-field wrapper for non-text inputs (`Dropdown`, `Checkbox` groups) |
+| `InputPassword` | Input variant w/ visibility toggle | `InputPassword/` | New — backs signup/login/reset-password forms (FDD §7.1) |
+| `InputHelper` | Atoms/Input → InputHelper | `InputHelper/` | New — foundational, backs every field's helper/error text |
+| `SearchInput` | Molecules/Search Input with Icon | `AutoCompleteSearch/` (basic icon-search only; see removal note) | New — backs `useDebouncedValue`'s stated purpose (FRONTEND_TECHNICAL_DESIGN §4.1: "Search inputs") |
+| `Dropdown` / `DropdownWithLabel` | Molecules/Dropdown | `Dropdown/`, `DropdownWithLabel/` | New — backs role selection (invites), restaurant/company selection, `RoundingDirection` selection |
 | `SelectItem` | Molecules/Dropdown (item-level) | `SelectItem/` | New |
-| `SelectOptionsModal` / `OptionSelectorModal` | Molecules/Filter Dropdown Panel, Option Selector Drawer | `SelectOptionsModal/`, `OptionSelectorModal/`, `OptionsSelector/` | New |
-| `Accordion` | Molecules/Filter Drawer — Accordion Section (generalized) | `Accordion/`, `AccordionForm/` | New |
-| `Breadcrumbs` | Molecules/Breadcrumbs | `Breadcrumbs/` | New |
-| `Menu` | Molecules/Menu | (composition of MUI Menu + `IconButton`) | New |
-| `Tabs` | Molecules/Tabs | `Tabs/` | New |
-| `QuantityStepper` | Molecules/Quantity Stepper | `QuantityCounter/` | New |
-| `TimePicker` | Molecules/Time Picker | `TimePicker/`, `TimeChipGrid/`, `TimeRangeSlider/` | New |
-| `DatePickerInput` | Molecules/Date Picker Input | `DatePickerInput/`, `DatePickerWithActions/`, `CustomStaticDatePicker/`, `CustomPickersDay/`, `DateRangeInputs/`, `DateRangePickerWithActions/` | New — absorbs the previously-planned standalone `DateField` as a thin preset |
-| `DateChipStrip` | Molecules/Date Chip Strip | `DateChipStrip/` | New |
-| `ToggleButtonGroup` | Molecules/Toggle Button Group | (compose from `Toggle/`) | New |
-| `ProgressStepper` / `StatusStepper` | Molecules/Stepper | `ProgressStepper/`, `StepIconComponent/` | New |
-| `Filters` | Molecules/Filter | `Filters/` | New |
-| `TagSelector` / `TagEditor` | Composition of `Chip` + `AutoCompleteSearch` | `TagSelector/`, `TagEditor/` | New |
-| `Row` | Molecules/Entity Summary Row | `Row/`, `ItemBox/`, `BlockItem/` | New |
-| `SliderRange` | Not in design doc explicitly; supports Filter range use case | `SliderRange/` | New |
+| `Menu` | Molecules/Menu | (composition of MUI Menu + `IconButton`) | New — backs `ContentCard`'s kebab-menu variant, `DeviceCard`/`TeamMemberRow` revoke actions |
+| `DatePickerInput` | Molecules/Date Picker Input | `DatePickerInput/`, `DatePickerWithActions/`, `CustomStaticDatePicker/`, `CustomPickersDay/`, `DateRangeInputs/`, `DateRangePickerWithActions/` | New — backs `ReportDateRangePicker` (FRONTEND_TECHNICAL_DESIGN §11, explicit); absorbs the previously-planned standalone `DateField` as a thin preset |
+| `TimePicker` | Molecules/Time Picker | `TimePicker/` | New — backs manual `Shift.startTime`/`endTime` entry (`useShiftManagement`'s "Manual shift CRUD") |
+| `ToggleButtonGroup` | Molecules/Toggle Button Group | (compose from `Toggle/`) | New — backs `PayrollPolicyForm`'s explicit "company/restaurant scope toggle" (FRONTEND_TECHNICAL_DESIGN §3.2) |
+| `Filters` | Molecules/Filter | `Filters/` | New — backs the filterable audit-log/company list requirement (TDD §5: "Paginated, filterable by `companyId`/`entityType`") |
+| `Row` | Molecules/Entity Summary Row | `Row/`, `ItemBox/`, `BlockItem/` | New — shared primitive underneath the app-specific row components already scoped in FRONTEND_TECHNICAL_DESIGN §3.2-3.4 (`StaffCard`, `DeviceCard`, `TeamMemberRow`, `CompanyRow`, `FeatureFlagRow`, `AuditLogEntryRow`, `TimeLogRow`) |
+
+**Removed after checking against FDD/TDD** — no requirement anywhere in either doc: `InputGroup` (only cited use was `QuantityStepper`'s layout, itself removed below), `InputInsertionModal` (no dedicated requirement, and no other kept component needs it), `PhoneInput` (no phone-number field anywhere in the domain model — `User`/`Staff`/`Restaurant` schemas carry none), autocomplete-select variant of `SearchInput` (kept as plain icon-search only; no autocomplete/multi-entity-search feature is described), `DropdownMulti`/`NestedDropdown` (no multiselect-dropdown or hierarchical-selection requirement — bulk actions go through `DataTable`'s multiselect row-checkboxes, not a dropdown), `SelectOptionsModal`/`OptionSelectorModal`/`OptionsSelector` (companions to the removed drawer/mobile organisms, no other cited consumer), `Accordion`/`AccordionForm` (only cited use was the removed `FilterDrawer`'s accordion section; `ExpandableCard` already covers the one collapsible-section need this project has), `Breadcrumbs` (no requirement — `AppShell`'s `NavRail`/`TopBar` is the nav pattern actually specified), `Tabs` (no multi-tab UI described anywhere), `QuantityStepper` (no quantity-of-items concept in this domain — it's a booking/rental pattern), `DateChipStrip` (no day-selector-chip UI required; `ReportDateRangePicker` covers the one date-range need), `ProgressStepper`/`StatusStepper` (no multi-step wizard flow described — signup, invites, and every admin form are single-step), `TagSelector`/`TagEditor` (no tag concept anywhere in the domain model), `SliderRange` (payroll policy's numeric fields — `roundingIncrementMinutes`, `gracePeriodMinutes`, etc. — are explicitly built "from the shared `FormField` family," i.e. text inputs, not sliders).
 
 ## 5. Organisms Tier
 
@@ -124,13 +114,11 @@ Additions to the 4 existing hooks (`useDisclosure`, `usePagination`, `useSortabl
 | `useDebouncedValue` | Already planned | `useDebounce.ts` |
 | `useCountdown` | Already planned | — |
 | `useToast` | Already planned; backs `Toast`/`ToastHost` | — |
-| `useSteps` | Backs `ProgressStepper`/`StatusStepper` | `useSteps.tsx` |
-| `useAccordionForm` | Backs `AccordionForm` | `useAccordionForm.tsx` |
 | `useInputError` / `useValidateField` | Pairs with `useFormValidationState` for field-level error state | `useInputError.ts`, `useValidateField.tsx` |
 | `useFilterLogic` / `useHandleSearchFilters` / `useHandleSelectFilters` | Backs `Filters` state management | `useFilterLogic.ts`, `useHandleSearchFilters.ts`, `useHandleSelectFilters.ts` |
 | `useSingleDatePicker` | Backs `DatePickerInput` | `useSingleDatePicker.tsx` |
-| `useSliderFilter` / `useTimeRangeFilter` | Backs `SliderRange`/`TimeRangeSlider` | `useSliderFilter.tsx`, `useTimeRangeFilter.tsx` |
-**Not carried over** (marina/domain-specific, app-layer concerns that don't belong in a pure-hook package, or backing a component removed in §5): `useNavigationBlocker`, `useWarnOnBackNavigation`, `useCapsLockStatus`, `useGenerateFormHTML`, `useGetViewData`, `useMockPagination`, `useViews`, `useIntlFormat`, `usePathError`, `useCalculateDaysDifference`, stripe hooks, `useMuiDrawer` (only backed the removed drawer/bottom-sheet organisms), `useInfiniteScroll` (only backed the removed `InfiniteScroll`; this project's `DataTable` is paginated).
+
+**Not carried over** (marina/domain-specific, app-layer concerns that don't belong in a pure-hook package, or backing a component removed in §3/§4/§5): `useNavigationBlocker`, `useWarnOnBackNavigation`, `useCapsLockStatus`, `useGenerateFormHTML`, `useGetViewData`, `useMockPagination`, `useViews`, `useIntlFormat`, `usePathError`, `useCalculateDaysDifference`, stripe hooks, `useMuiDrawer` (only backed the removed drawer/bottom-sheet organisms), `useInfiniteScroll` (only backed the removed `InfiniteScroll`; this project's `DataTable` is paginated), `useSteps` (only backed the removed `ProgressStepper`/`StatusStepper`), `useAccordionForm` (only backed the removed `Accordion`/`AccordionForm`), `useSliderFilter`/`useTimeRangeFilter` (only backed the removed `SliderRange`/`TimeRangeSlider`).
 
 ## 8. Naming Decisions (deviations from reference repo)
 
@@ -142,16 +130,16 @@ Additions to the 4 existing hooks (`useDisclosure`, `usePagination`, `useSortabl
 
 ## 9. Build Order (for the implementation plan)
 
-Not all ~95 components need to land in one plan. Suggested sequencing for `writing-plans`, favoring components that unblock the widest set of others:
+Not all ~55 components need to land in one plan. Suggested sequencing for `writing-plans`, favoring components that unblock the widest set of others:
 
 1. **Foundation atoms** — `Box`, `Divider`, `Label`, `Link`, `Loader`, `IconButton`, `Tooltip` (no dependencies, everything else composes from these)
-2. **Form atoms** — `Checkbox`, `RadioButton`/`RadioCard`, `Switch`, `Chip` (absorbs `StatusBadge`)
-3. **Form molecules** — `InputWithLabel`, `InputGroup`, `InputPassword`, `InputHelper`, `PhoneInput`, `SearchInput`, `Dropdown` family, `DatePickerInput` family, `TimePicker`
-4. **Feedback & structure** — `Toast`/`ToastHost`, `EmptyState` (+ `SearchNotFound` preset), `InlineBanner`, `Accordion`
-5. **Navigation & selection molecules** — `Breadcrumbs`, `Menu`, `Tabs`, `ToggleButtonGroup`, `Filters`, `TagSelector`/`TagEditor`
+2. **Form atoms** — `Checkbox`, `Switch`, `Chip` (absorbs `StatusBadge`)
+3. **Form molecules** — `InputWithLabel`, `InputPassword`, `InputHelper`, `SearchInput`, `Dropdown` family, `DatePickerInput` family, `TimePicker`
+4. **Feedback & structure** — `Toast`/`ToastHost`, `EmptyState` (+ `SearchNotFound` preset), `InlineBanner`
+5. **Navigation & selection molecules** — `Menu`, `ToggleButtonGroup`, `Filters`
 6. **Card organisms** — `Card`, `ContentCard`, `ExpandableCard`, `CardGrid`
 7. **Modal organisms** — `Modal`/`ContentModal` base + presets
 8. **DataTable extension** — multiselect variant, `TablePageToolbar`
-9. **Remaining organisms & molecules** — `ChangeHistoryEntry`, `InitialsInput`, `QuantityStepper`, `ProgressStepper`/`StatusStepper`, `Row`, `SliderRange`, `DateChipStrip`, `ColorPicker`
+9. **Remaining organisms & molecules** — `ChangeHistoryEntry`, `InitialsInput`, `Row`
 
 Each numbered group is a reasonable single implementation-plan unit — small enough to review, large enough to be coherent.
