@@ -26,6 +26,9 @@ export type { DataTableColumn, DataTableProps } from './components/DataTable';
 export { Divider } from './components/Divider';
 export type { DividerProps } from './components/Divider';
 
+export { Label } from './components/Label';
+export type { LabelProps } from './components/Label';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
