@@ -20,8 +20,12 @@
     "test": "turbo run test",
     "check:layering": "bash scripts/check-layering.sh"
   },
+  "dependencies": {
+    "@prisma/client": "^5.22.0"
+  },
   "devDependencies": {
-    "prisma": "^5.0.0",
+    "jsdom": "^24.0.0",
+    "prisma": "^5.22.0",
     "turbo": "^2.4.0"
   }
 }

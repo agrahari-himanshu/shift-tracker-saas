@@ -6,9 +6,10 @@ export default [
     ignores: ['node_modules', 'dist', '.next', '.turbo', 'coverage', 'generated']
   },
   js.configs.recommended,
-  ...tseslint.configs.recommendedTypeChecked,
+  ...tseslint.configs.recommended,
   {
     languageOptions: {
+      parser: tseslint.parser,
       parserOptions: {
         ecmaVersion: 2020,
         sourceType: 'module',

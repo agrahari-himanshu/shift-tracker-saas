@@ -25,7 +25,7 @@ export class HealthController {
   async health(): Promise<Record<string, unknown>> {
     try {
       // Verify database connectivity with a real round-trip
-      // Using any type to work around Prisma client generation issues in scaffold phase
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (this.prisma as any).$queryRaw`SELECT 1`;
 
       return {

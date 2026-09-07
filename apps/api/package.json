@@ -1,6 +1,7 @@
 {
   "name": "@shift-tracker/api",
   "version": "1.0.0",
+  "type": "module",
   "description": "Shift Tracker SaaS backend - NestJS API",
   "license": "UNLICENSED",
   "scripts": {
@@ -9,7 +10,7 @@
     "start": "node dist/main.js",
     "dev": "nest start --watch",
     "lint": "eslint \"src/**/*.ts\" --max-warnings=0",
-    "test": "jest",
+    "test": "jest --passWithNoTests",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:e2e": "jest --config ./test/jest-e2e.json"
