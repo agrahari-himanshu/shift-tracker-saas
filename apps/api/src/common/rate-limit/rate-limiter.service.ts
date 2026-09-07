@@ -1,6 +1,5 @@
-import { Inject, Injectable, HttpException, HttpStatus } from '@nestjs/common';
-import type Redis from 'ioredis';
-import { REDIS_CLIENT } from '../redis/redis.module';
+import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
+import { RateLimitCacheService } from '../cache/rate-limit-cache.service';
 
 export class RateLimitExceededException extends HttpException {
   constructor() {
@@ -19,15 +18,11 @@ export class RateLimitExceededException extends HttpException {
  */
 @Injectable()
 export class RateLimiterService {
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
+  constructor(private readonly cache: RateLimitCacheService) {}
 
   /** Throws RateLimitExceededException if the named/scoped bucket is already at its limit. */
   async assertWithinLimit(name: string, scope: string, limit: number, windowSeconds: number): Promise<void> {
-    const key = `throttle:${name}:${scope}`;
-    const count = await this.redis.incr(key);
-    if (count === 1) {
-      await this.redis.expire(key, windowSeconds);
-    }
+    const count = await this.cache.incrementCounter(name, scope, windowSeconds);
     if (count > limit) {
       throw new RateLimitExceededException();
     }
@@ -35,18 +30,12 @@ export class RateLimiterService {
 
   /** Peek without incrementing — used to gate an action on an already-exhausted bucket. */
   async isExceeded(name: string, scope: string, limit: number): Promise<boolean> {
-    const key = `throttle:${name}:${scope}`;
-    const count = await this.redis.get(key);
-    return count !== null && Number(count) >= limit;
+    const count = await this.cache.peekCounter(name, scope);
+    return count !== null && count >= limit;
   }
 
   /** Records one occurrence (e.g. a failed login attempt) into the named/scoped bucket. */
   async recordOccurrence(name: string, scope: string, windowSeconds: number): Promise<number> {
-    const key = `throttle:${name}:${scope}`;
-    const count = await this.redis.incr(key);
-    if (count === 1) {
-      await this.redis.expire(key, windowSeconds);
-    }
-    return count;
+    return this.cache.incrementCounter(name, scope, windowSeconds);
   }
 }
