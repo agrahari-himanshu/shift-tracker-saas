@@ -1,4 +1,4 @@
-import { Exclude, Expose, Type } from 'class-transformer';
+import { Exclude, Expose } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { UserResponseDto } from './auth.types';
 
@@ -18,12 +18,10 @@ export class AuthTokensResponseDto {
   expiresIn!: number;
 
   @Expose()
-  @Type(() => Object)
-  @ApiProperty()
-  user?: UserResponseDto;
+  @ApiProperty({ type: Object, nullable: true })
+  user?: UserResponseDto | null;
 
   @Expose()
-  @Type(() => Array)
-  @ApiProperty()
-  memberships?: Array<{ id: string; companyId: string; role: string }>;
+  @ApiProperty({ type: 'array', nullable: true })
+  memberships?: Array<{ id: string; companyId: string; role: string }> | null;
 }
