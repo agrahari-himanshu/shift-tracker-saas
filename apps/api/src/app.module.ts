@@ -5,7 +5,7 @@ import { APP_INTERCEPTOR, APP_FILTER } from '@nestjs/core';
 import { ClassSerializerInterceptor } from '@nestjs/common';
 import { HealthController } from './common/health/health.controller';
 import { PrismaModule } from './common/prisma/prisma.module';
-import { RedisModule } from './common/redis/redis.module';
+import { CacheModule } from './common/cache/cache.module';
 import { LoggerModule } from './common/logging/logger.module';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TenantContextMiddleware } from './common/tenant/tenant-context.middleware';
@@ -36,7 +36,7 @@ import { ReportingModule } from './reporting/reporting.module';
     EventEmitterModule.forRoot(),
     LoggerModule,
     PrismaModule,
-    RedisModule,
+    CacheModule,
     AuditLogModule,
     // Core bounded-context modules
     AuthModule,
