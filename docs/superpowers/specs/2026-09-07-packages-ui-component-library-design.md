@@ -12,6 +12,7 @@ Source docs: [`FRONTEND_TECHNICAL_DESIGN.md`](../../TDD/FRONTEND_TECHNICAL_DESIG
 - **Utilities tier** (scroll-hide behavior, animation tokens, Meta Bar) — not needed right now; Meta Bar is a design-system prototyping tool, never shippable.
 - **Marina/billing-domain-specific components** — no equivalent in this project's domain model. Full exclusion list in §5.
 - **`BookingDatePicker`** and the four payment/billing organisms (`PaymentCardForm`, `InvoiceSummaryCard`, `PricingRail`, `PaymentMethodSummary`) — no current consumer; `docs/BILLING_FDD.md` is a separate, unsequenced sub-project.
+- **Drawer/mobile-sheet organisms, file upload, and other ungrounded generic organisms** — checked against `FEATURE_DESIGN.md`/`TECHNICAL_DESIGN.md`/`FRONTEND_TECHNICAL_DESIGN.md` and removed where no requirement exists; see the exclusion note in §5.
 
 All components remain **pure** per this project's strict definition (`FRONTEND_TECHNICAL_DESIGN.md` §3): props in, JSX out — no context reads, no data fetching, no direct `packages/api-client` calls, no side effects beyond a callback prop.
 
@@ -96,30 +97,16 @@ Larger, multi-section compositions — still pure per this project's definition.
 | `ContentCard` (flat/inline, kebab menu, collapsible variants via props) | Organisms/Content Card variants | `Collapse/`, `CardList/`, `CardForm/` | New |
 | `ExpandableCard` | Organisms/Expandable Card | (compose `Card` + `Collapse`) | New |
 | `CardGrid` | Organisms/Card Grid | (layout wrapper) | New |
-| `DataTable` (+ mobile view, multiselect, toolbar) | Organisms/DataTable, DataTable — Mobile View, Table Page Toolbar | `DataTable/`, `DoubleDataTable/`, `DoubleTable/`, `VirtualizedDataTable/`, `Table/`, `GridSkeleton/` | 🔶 **exists but needs extension** — add multiselect variant, mobile responsive view, paired toolbar |
+| `DataTable` (+ multiselect variant, toolbar) | Organisms/DataTable, Table Page Toolbar | `DataTable/`, `DoubleDataTable/`, `DoubleTable/`, `VirtualizedDataTable/`, `Table/`, `GridSkeleton/` | 🔶 **exists but needs extension** — add multiselect variant (bulk device revoke, bulk staff actions) and a paired toolbar (backs the filterable audit-log/company lists, TDD §5). Mobile-responsive view dropped — no mobile requirement beyond kiosk-tablet exists in the FDD, and kiosk never renders `DataTable` |
 | `EmptyState` (+ icon variant, two-phase filtered/never-had-data) | Organisms/Empty State | `EmptyState/`, `NoItems/`, `NotFound/` | New |
 | `SearchNotFound` | Preset of `EmptyState` | `SearchNotFound/`, `NoFilesFound/` | Composition, not a new component |
-| `FileUpload` | Organisms/File Upload | `FileUpload/`, `FileUploadModal/`, `DragAndDrop/` | New |
 | `InlineBanner` | Organisms/Inline Banner | `InfoBox/`, `Warning/` | New |
 | `ChangeHistoryEntry` | Organisms/Change History Entry | `ChangeHistoryEntry/` | New |
 | `ConfirmationModal` | Organisms/Confirmation Modal | `ConfirmModal/` | 🔶 **exists as `ConfirmDialog`** — keep existing name, treat as equivalent, no forced rename |
 | `ContentModal` / `FormModal` / `GenericModal` / `ActionModal` / `ModifyModal` | Organisms/Content Modal | `ContentModal` (via `FormModal/`, `GenericModal/`, `ActionModal/`, `ModifyModal/`) | New — one base `Modal` + named presets |
-| `BottomSheet` (mobile) | Organisms/Bottom Sheet | `DrawerOrModal/`, `DrawerOrPopper/` | New |
-| `FilterDrawer` (+ Accordion Section) | Organisms/Filter Drawer | `DrawerOptionList/`, `DrawerOptionListWithIcon/`, `QuickFiltersBaseModal/` | New |
-| `QuickFilterToolbar` | Organisms/Quick Filter Toolbar | (compose `Filters` + toolbar layout) | New |
-| `SideDrawer` | Organisms/Side Drawer | `SideMenu/` | New |
-| `OptionSelectorDrawer` | Organisms/Option Selector Drawer | `OptionsSelectListWithButtons/` | New |
-| `StickyFooter` (+ variants) | Organisms/StickyFooter | `StickyFooter/`, `FooterButtons/`, `ButtonsWrapper/` | New |
-| `Footer` | Not a distinct design-doc organism but present in reference impl | `Footer/` | New |
-| `InfoPage` | Generic full-page info/error state | `InfoPage/` | New |
-| `PendingChanges` | Not in design doc; generic unsaved-changes indicator | `PendingChanges/` | New |
-| `AddItem` | Generic "add new row" affordance used across list organisms | `AddItem/` | New |
-| `ViewField` / `ReadOnlyComponent` / `ToggableInput` | Read-only/editable-toggle field display pattern | `ViewField/`, `ReadOnlyComponent/`, `ToggableInput/` | New |
-| `TruncatedText` / `Text` / `CommonTitle` | Text primitives with overflow/truncation handling | `TruncatedText/`, `Text/`, `CommonTitle/` | New |
-| `WhiteBoxWrapper` / `FormBox` | Generic layout wrappers | `WhiteBoxWrapper/`, `FormBox/` | New |
-| `InfiniteScroll` | List-loading pattern | `InfiniteScroll/` (component wrapper around the hook of the same purpose) | New |
-| `InitialsInput` | Avatar-style initials display | `InitialsInput/` | New |
-| `AddonCheckList` | Checklist pattern (generic, not marina-specific) | `AddonCheckList/` | New |
+| `InitialsInput` | Avatar-style initials display — backs `StaffPickerTile`'s avatar (FRONTEND_TECHNICAL_DESIGN §3.3); no photo-upload feature exists anywhere in the FDD, so initials-based is the only grounded option | `InitialsInput/` | New |
+
+**Removed after checking against FDD/TDD** — no requirement anywhere in either doc, and each is a mono/booking/rental or generic-mobile pattern with no actual consumer in this project: `FileUpload`/`FileUploadModal` (no upload feature exists anywhere in the FDD), `BottomSheet` (no mobile requirement beyond kiosk-tablet, which uses its own dedicated components per §3.3, not a generic mobile sheet), `FilterDrawer`/`QuickFilterToolbar`/`OptionSelectorDrawer`/`SideDrawer` (simple filtering is already covered by the Molecules-tier `Filters`/`Dropdown`; no drawer-based mobile filter UI is needed), `StickyFooter`, `Footer` (admin/platform apps have no marketing-style page footer requirement), `InfoPage`, `PendingChanges` (no unsaved-changes-indicator requirement), `AddItem` (covered by a plain `Button` triggering a `Modal`), `ViewField`/`ReadOnlyComponent`/`ToggableInput` (no read-only/editable-toggle field pattern in either doc), `TruncatedText`/`Text`/`CommonTitle` (MUI `Typography`, already a peer dependency, covers this), `WhiteBoxWrapper`/`FormBox` (redundant with `Card`/`Box`), `InfiniteScroll` (this project's `DataTable` is paginated via the existing `usePagination` hook, never infinite-scrolled), `AddonCheckList` (marina addon-specific, no equivalent domain concept here).
 
 ## 6. Excluded Components (marina/billing-domain-specific)
 
@@ -137,16 +124,13 @@ Additions to the 4 existing hooks (`useDisclosure`, `usePagination`, `useSortabl
 | `useDebouncedValue` | Already planned | `useDebounce.ts` |
 | `useCountdown` | Already planned | — |
 | `useToast` | Already planned; backs `Toast`/`ToastHost` | — |
-| `useMuiDrawer` | Backs `SideDrawer`/`FilterDrawer`/`BottomSheet` open/close + responsive variant switching | `useMuiDrawer.tsx` |
 | `useSteps` | Backs `ProgressStepper`/`StatusStepper` | `useSteps.tsx` |
 | `useAccordionForm` | Backs `AccordionForm` | `useAccordionForm.tsx` |
 | `useInputError` / `useValidateField` | Pairs with `useFormValidationState` for field-level error state | `useInputError.ts`, `useValidateField.tsx` |
-| `useFilterLogic` / `useHandleSearchFilters` / `useHandleSelectFilters` | Backs `Filters`/`FilterDrawer` state management | `useFilterLogic.ts`, `useHandleSearchFilters.ts`, `useHandleSelectFilters.ts` |
+| `useFilterLogic` / `useHandleSearchFilters` / `useHandleSelectFilters` | Backs `Filters` state management | `useFilterLogic.ts`, `useHandleSearchFilters.ts`, `useHandleSelectFilters.ts` |
 | `useSingleDatePicker` | Backs `DatePickerInput` | `useSingleDatePicker.tsx` |
 | `useSliderFilter` / `useTimeRangeFilter` | Backs `SliderRange`/`TimeRangeSlider` | `useSliderFilter.tsx`, `useTimeRangeFilter.tsx` |
-| `useInfiniteScroll` | Backs `InfiniteScroll` | `useInfiniteScroll.ts` |
-
-**Not carried over** (marina/domain-specific, or app-layer concerns that don't belong in a pure-hook package): `useNavigationBlocker`, `useWarnOnBackNavigation`, `useCapsLockStatus`, `useGenerateFormHTML`, `useGetViewData`, `useMockPagination`, `useViews`, `useIntlFormat`, `usePathError`, `useCalculateDaysDifference`, stripe hooks.
+**Not carried over** (marina/domain-specific, app-layer concerns that don't belong in a pure-hook package, or backing a component removed in §5): `useNavigationBlocker`, `useWarnOnBackNavigation`, `useCapsLockStatus`, `useGenerateFormHTML`, `useGetViewData`, `useMockPagination`, `useViews`, `useIntlFormat`, `usePathError`, `useCalculateDaysDifference`, stripe hooks, `useMuiDrawer` (only backed the removed drawer/bottom-sheet organisms), `useInfiniteScroll` (only backed the removed `InfiniteScroll`; this project's `DataTable` is paginated).
 
 ## 8. Naming Decisions (deviations from reference repo)
 
@@ -166,8 +150,8 @@ Not all ~95 components need to land in one plan. Suggested sequencing for `writi
 4. **Feedback & structure** — `Toast`/`ToastHost`, `EmptyState` (+ `SearchNotFound` preset), `InlineBanner`, `Accordion`
 5. **Navigation & selection molecules** — `Breadcrumbs`, `Menu`, `Tabs`, `ToggleButtonGroup`, `Filters`, `TagSelector`/`TagEditor`
 6. **Card organisms** — `Card`, `ContentCard`, `ExpandableCard`, `CardGrid`
-7. **Modal/drawer organisms** — `Modal`/`ContentModal` base + presets, `BottomSheet`, `SideDrawer`, `FilterDrawer`, `OptionSelectorDrawer`
-8. **DataTable extension** — multiselect variant, mobile view, `TablePageToolbar`
-9. **Remaining organisms** — `FileUpload`, `ChangeHistoryEntry`, `StickyFooter`, `Footer`, `InfoPage`, `ViewField`/`ReadOnlyComponent`/`ToggableInput`, text primitives, `AddItem`, `InfiniteScroll`, `InitialsInput`, `AddonCheckList`, `PendingChanges`, `WhiteBoxWrapper`/`FormBox`, `QuantityStepper`, `ProgressStepper`/`StatusStepper`, `Row`, `SliderRange`, `DateChipStrip`, `ColorPicker`
+7. **Modal organisms** — `Modal`/`ContentModal` base + presets
+8. **DataTable extension** — multiselect variant, `TablePageToolbar`
+9. **Remaining organisms & molecules** — `ChangeHistoryEntry`, `InitialsInput`, `QuantityStepper`, `ProgressStepper`/`StatusStepper`, `Row`, `SliderRange`, `DateChipStrip`, `ColorPicker`
 
 Each numbered group is a reasonable single implementation-plan unit — small enough to review, large enough to be coherent.
