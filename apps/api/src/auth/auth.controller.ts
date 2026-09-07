@@ -39,12 +39,12 @@ export class AuthController {
   async signup(@Body() body: SignupRequestDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokensResponseDto> {
     const result = await this.authService.signup(body.email, body.password, body.companyName);
     setRefreshCookie(res, result.refreshToken);
-    const dto = new AuthTokensResponseDto();
-    dto.accessToken = result.accessToken;
-    dto.expiresIn = result.expiresIn;
-    dto.user = result.user;
-    dto.memberships = result.memberships;
-    return dto;
+    return {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+      memberships: result.memberships,
+    };
   }
 
   @Post('login')
@@ -66,12 +66,12 @@ export class AuthController {
     }
 
     setRefreshCookie(res, result.refreshToken);
-    const dto = new AuthTokensResponseDto();
-    dto.accessToken = result.accessToken;
-    dto.expiresIn = result.expiresIn;
-    dto.user = result.user;
-    dto.memberships = result.memberships;
-    return dto;
+    return {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+      memberships: result.memberships,
+    };
   }
 
   @Post('refresh')
@@ -82,12 +82,12 @@ export class AuthController {
     }
     const result = await this.authService.refresh(raw);
     setRefreshCookie(res, result.refreshToken);
-    const dto = new AuthTokensResponseDto();
-    dto.accessToken = result.accessToken;
-    dto.expiresIn = result.expiresIn;
-    dto.user = result.user;
-    dto.memberships = result.memberships;
-    return dto;
+    return {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+      memberships: result.memberships,
+    };
   }
 
   @Post('verify-email')
