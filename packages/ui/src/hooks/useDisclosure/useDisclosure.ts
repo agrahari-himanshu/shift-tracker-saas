@@ -12,7 +12,7 @@ export function useDisclosure(initial: boolean = false): UseDisclosureReturn {
 
   const open = useCallback(() => setIsOpen(true), []);
   const close = useCallback(() => setIsOpen(false), []);
-  const toggle = useCallback(() => setIsOpen((prev) => !prev), []);
+  const toggle = useCallback(() => setIsOpen((prev: boolean) => !prev), []);
 
   return { isOpen, open, close, toggle };
 }

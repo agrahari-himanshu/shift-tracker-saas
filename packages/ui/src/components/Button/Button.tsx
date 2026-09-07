@@ -1,5 +1,5 @@
-import React, { ReactNode } from 'react';
-import MuiButton, { ButtonProps as MuiButtonProps } from '@mui/material/Button';
+import { ReactNode, memo } from 'react';
+import { ButtonProps as MuiButtonProps } from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import { StyledButton } from './Button.styles';
 
@@ -8,7 +8,7 @@ export interface ButtonProps extends MuiButtonProps {
   children: ReactNode;
 }
 
-export const Button = React.memo(function Button({
+export const Button = memo(function Button({
   isLoading = false,
   disabled = false,
   children,

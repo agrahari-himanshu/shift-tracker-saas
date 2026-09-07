@@ -11,8 +11,15 @@
     "outDir": "./dist",
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
-    }
+      "@/*": ["./src/*"],
+      "@shift-tracker/ui": ["../../packages/ui/src/index.ts"],
+      "@shift-tracker/ui/*": ["../../packages/ui/src/*"],
+      "@shift-tracker/api-client": ["../../packages/api-client/src/index.ts"],
+      "@shift-tracker/api-client/*": ["../../packages/api-client/src/*"],
+      "@shift-tracker/types": ["../../packages/types/src/index.ts"],
+      "@shift-tracker/types/*": ["../../packages/types/src/*"]
+    },
+    "types": ["vite/client"]
   },
   "include": ["src"],
   "references": [{ "path": "./tsconfig.node.json" }]

@@ -1,7 +1,7 @@
-import { styled } from '@mui/material/styles';
+import { styled, CSSObject } from '@mui/material/styles';
 import MuiButton from '@mui/material/Button';
 
-export const StyledButton = styled(MuiButton)(({ theme }) => ({
+const styles: CSSObject = {
   position: 'relative',
   '&.btn-loading': {
     color: 'transparent',
@@ -24,4 +24,6 @@ export const StyledButton = styled(MuiButton)(({ theme }) => ({
       transform: 'rotate(360deg)',
     },
   },
-}));
+};
+
+export const StyledButton = styled(MuiButton)(styles) as any;
