@@ -23,6 +23,9 @@ export type { StatusBadgeProps } from './components/StatusBadge';
 export { DataTable } from './components/DataTable';
 export type { DataTableColumn, DataTableProps } from './components/DataTable';
 
+export { Divider } from './components/Divider';
+export type { DividerProps } from './components/Divider';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
