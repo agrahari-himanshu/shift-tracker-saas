@@ -74,7 +74,7 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(password, PASSWORD_BCRYPT_COST);
     const baseSlug = slugify(companyName);
 
-    const { user, company } = await this.prisma.$transaction(async (tx) => {
+    const { user, company, membership } = await this.prisma.$transaction(async (tx) => {
       const createdUser = await tx.user.create({ data: { email, passwordHash } });
 
       let slug = baseSlug;
@@ -95,7 +95,7 @@ export class AuthService {
         },
       });
 
-      await tx.companyMembership.create({
+      const createdMembership = await tx.companyMembership.create({
         data: {
           userId: createdUser.id,
           companyId: createdCompany.id,
@@ -103,7 +103,7 @@ export class AuthService {
         },
       });
 
-      return { user: createdUser, company: createdCompany };
+      return { user: createdUser, company: createdCompany, membership: createdMembership };
     });
 
     // TDD §7.4 — harmless no-op pre-billing; `billing` (Phase B0) will register a listener.
@@ -120,7 +120,7 @@ export class AuthService {
 
     return {
       user,
-      company,
+      memberships: [membership],
       accessToken,
       expiresIn: this.accessTokenExpiresInSeconds(),
       refreshToken,
@@ -150,6 +150,12 @@ export class AuthService {
       }
     }
 
+    // Fetch all memberships for context (frontend TDD §9 — AuthContext hydration).
+    const memberships = await this.prisma.companyMembership.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'asc' },
+    });
+
     const accessToken = await this.signAccessToken({
       userId: user.id,
       companyId,
@@ -158,7 +164,7 @@ export class AuthService {
     });
     const refreshToken = await this.issueRefreshToken(user.id);
 
-    return { user, accessToken, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken };
+    return { user, memberships, accessToken, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken };
   }
 
   private async issueRefreshToken(userId: string): Promise<string> {
