@@ -27,7 +27,7 @@ docker-compose up -d
 sleep 3
 
 # Verify containers are running
-if ! docker-compose ps | grep -q "shift-tracker-postgres.*healthy"; then
+if ! docker-compose ps | grep -q "shift-tracker-db.*healthy"; then
   echo -e "${YELLOW}⚠️  Waiting for PostgreSQL to be healthy...${NC}"
   sleep 5
 fi
@@ -97,9 +97,15 @@ echo -e "  🔌 API (NestJS):               ${GREEN}http://localhost:3000${NC}"
 echo -e "  📚 Swagger Docs:               ${GREEN}http://localhost:3000/api${NC}"
 echo -e "  💾 Database (Adminer):         ${GREEN}http://localhost:8080${NC}"
 echo ""
-echo -e "${BLUE}Infrastructure:${NC}"
+echo -e "${BLUE}Infrastructure (External Access):${NC}"
 echo -e "  🐘 PostgreSQL:                 ${GREEN}localhost:5432${NC}"
 echo -e "  🔴 Redis:                      ${GREEN}localhost:6379${NC}"
+echo ""
+echo -e "${BLUE}Docker Named Domains (Inter-Container):${NC}"
+echo -e "  🔌 API:                        ${GREEN}api.shift-tracker or api${NC}"
+echo -e "  🐘 PostgreSQL:                 ${GREEN}db.shift-tracker or postgres${NC}"
+echo -e "  🔴 Redis:                      ${GREEN}cache.shift-tracker or redis${NC}"
+echo -e "  🌐 Network:                    ${GREEN}shift-tracker-net${NC}"
 echo ""
 echo -e "${YELLOW}📋 Process IDs:${NC}"
 echo -e "  Backend API:  $API_PID"

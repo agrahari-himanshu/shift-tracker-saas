@@ -1,9 +1,24 @@
 version: '3.8'
 
+# Named networks for better service identification and isolation
+networks:
+  shift-tracker:
+    name: shift-tracker-net
+    driver: bridge
+
 services:
+  # PostgreSQL database service
+  # Internal domain: db.shift-tracker (or postgres within the shift-tracker network)
+  # External access: localhost:5432
   postgres:
     image: postgres:17-alpine
-    container_name: shift-tracker-postgres
+    container_name: shift-tracker-db
+    hostname: db.shift-tracker
+    networks:
+      shift-tracker:
+        aliases:
+          - postgres
+          - db.shift-tracker
     environment:
       POSTGRES_DB: shift_tracker
       POSTGRES_USER: postgres
@@ -20,9 +35,18 @@ services:
       timeout: 5s
       retries: 5
 
+  # Redis cache service
+  # Internal domain: cache.shift-tracker (or redis within the shift-tracker network)
+  # External access: localhost:6379
   redis:
     image: redis:7-alpine
-    container_name: shift-tracker-redis
+    container_name: shift-tracker-cache
+    hostname: cache.shift-tracker
+    networks:
+      shift-tracker:
+        aliases:
+          - redis
+          - cache.shift-tracker
     ports:
       - '6379:6379'
     volumes:
@@ -33,9 +57,13 @@ services:
       timeout: 5s
       retries: 5
 
+  # Database management UI
+  # External access: localhost:8080
   adminer:
     image: adminer:latest
     container_name: shift-tracker-adminer
+    networks:
+      - shift-tracker
     ports:
       - '8080:8080'
     depends_on:
@@ -44,12 +72,21 @@ services:
     environment:
       ADMINER_DEFAULT_SERVER: postgres
 
+  # NestJS Backend API service
+  # Internal domain: api.shift-tracker (or api within the shift-tracker network)
+  # External access: localhost:3000
   api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
       target: deps
-    container_name: shift-tracker-api-dev
+    container_name: shift-tracker-api
+    hostname: api.shift-tracker
+    networks:
+      shift-tracker:
+        aliases:
+          - api
+          - api.shift-tracker
     ports:
       - '3000:3000'
     depends_on:
@@ -58,6 +95,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      # Use service names for inter-container communication
       DATABASE_URL: postgresql://shift_tracker_app:${POSTGRES_APP_PASSWORD:-shift_tracker_app_dev}@postgres:5432/shift_tracker
       PRISMA_DIRECT_URL: postgresql://postgres:postgres@postgres:5432/shift_tracker
       REDIS_URL: redis://redis:6379
@@ -74,4 +112,6 @@ services:
 
 volumes:
   postgres_data:
+    name: shift-tracker-postgres-data
   redis_data:
+    name: shift-tracker-redis-data
