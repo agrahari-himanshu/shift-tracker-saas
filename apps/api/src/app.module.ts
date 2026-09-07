@@ -5,7 +5,7 @@ import { APP_INTERCEPTOR, APP_FILTER } from '@nestjs/core';
 import { ClassSerializerInterceptor } from '@nestjs/common';
 import { HealthController } from './common/health/health.controller';
 import { PrismaModule } from './common/prisma/prisma.module';
-import { CacheModule } from './common/cache/cache.module';
+import { CacheModule } from '@shift-tracker/cache';
 import { LoggerModule } from './common/logging/logger.module';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TenantContextMiddleware } from './common/tenant/tenant-context.middleware';

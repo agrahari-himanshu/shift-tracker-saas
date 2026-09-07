@@ -11,7 +11,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { TenantGuard } from '../common/tenant/tenant.guard';
 import { PlatformAdminGuard } from '../platform-admin/platform-admin.guard';
 import { NotificationsModule } from '../notifications/notifications.module';
-import { RateLimiterService } from '../common/rate-limit/rate-limiter.service';
+import { RateLimiterService } from '@shift-tracker/rate-limiter';
 
 @Module({
   imports: [

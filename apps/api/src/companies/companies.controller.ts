@@ -14,7 +14,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser, AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { CompaniesService } from './companies.service';
-import { RateLimiterService } from '../common/rate-limit/rate-limiter.service';
+import { RateLimiterService } from '@shift-tracker/rate-limiter';
 import { Audit } from '../audit-log/audit.decorator';
 import { AuditLogInterceptor } from '../audit-log/audit-log.interceptor';
 

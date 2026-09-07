@@ -12,7 +12,7 @@ import {
   AuthTokensResponseDto,
 } from '@shift-tracker/types';
 import { AuthService } from './auth.service';
-import { RateLimiterService, RateLimitExceededException } from '../common/rate-limit/rate-limiter.service';
+import { RateLimiterService, RateLimitExceededException } from '@shift-tracker/rate-limiter';
 
 const REFRESH_COOKIE_NAME = 'refresh_token';
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;

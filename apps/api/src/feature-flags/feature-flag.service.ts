@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
-import { FeatureFlagCacheService } from '../common/cache/feature-flag-cache.service';
+import { FeatureFlagCacheService } from '@shift-tracker/cache';
 import { PLAN_CONTEXT_RESOLVER, PlanContextResolver } from './plan-context.resolver';
 
 /**
