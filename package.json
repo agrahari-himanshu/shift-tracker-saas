@@ -18,7 +18,9 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "check:layering": "bash scripts/check-layering.sh"
+    "check:layering": "bash scripts/check-layering.sh",
+    "start-all": "bash scripts/start-all.sh",
+    "stop-all": "bash scripts/stop-all.sh"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0"

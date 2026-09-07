@@ -29,7 +29,7 @@ async function bootstrap() {
   // Enable CORS for development
   if (process.env.NODE_ENV !== 'production') {
     app.enableCors({
-      origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175'],
+      origin: ['http://localhost:3001', 'http://localhost:3002', 'http://localhost:3003', 'http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175'],
       credentials: true,
     });
   }

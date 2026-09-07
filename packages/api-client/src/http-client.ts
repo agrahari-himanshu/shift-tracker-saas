@@ -36,6 +36,18 @@ export class ApiClient {
   }
 
   /**
+   * Extract error message from error response body.
+   */
+  private async extractErrorMessage(response: Response): Promise<string> {
+    try {
+      const body = await response.json();
+      return body.message || `HTTP ${response.status}: ${response.statusText}`;
+    } catch {
+      return `HTTP ${response.status}: ${response.statusText}`;
+    }
+  }
+
+  /**
    * Perform GET request.
    * @param path - Relative URL path
    * @param init - Optional fetch RequestInit
@@ -49,7 +61,8 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const message = await this.extractErrorMessage(response);
+      throw new Error(message);
     }
 
     return response.json();
@@ -71,7 +84,8 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const message = await this.extractErrorMessage(response);
+      throw new Error(message);
     }
 
     return response.json();
@@ -93,7 +107,8 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const message = await this.extractErrorMessage(response);
+      throw new Error(message);
     }
 
     return response.json();
@@ -115,7 +130,8 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const message = await this.extractErrorMessage(response);
+      throw new Error(message);
     }
 
     return response.json();
@@ -135,7 +151,8 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const message = await this.extractErrorMessage(response);
+      throw new Error(message);
     }
 
     return response.json();
