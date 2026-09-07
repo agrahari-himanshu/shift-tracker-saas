@@ -36,14 +36,19 @@ export class AuthController {
   ) {}
 
   @Post('signup')
-  async signup(@Body() body: SignupRequestDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokensResponseDto> {
+  async signup(@Body() body: SignupRequestDto, @Res({ passthrough: true }) res: Response): Promise<any> {
     const result = await this.authService.signup(body.email, body.password, body.companyName);
     setRefreshCookie(res, result.refreshToken);
-    return plainToInstance(AuthTokensResponseDto, result, { excludeExtraneousValues: true });
+    return {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+      memberships: result.memberships,
+    };
   }
 
   @Post('login')
-  async login(@Body() body: LoginRequestDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokensResponseDto> {
+  async login(@Body() body: LoginRequestDto, @Res({ passthrough: true }) res: Response): Promise<any> {
     // TDD §6/§12 — per-account, not per-IP; caps FAILED attempts (Owner/Manager/Platform Admin
     // accounts carry no MFA). A bucket already at the limit blocks further attempts outright.
     const LOGIN_LIMIT = 10;
@@ -61,18 +66,28 @@ export class AuthController {
     }
 
     setRefreshCookie(res, result.refreshToken);
-    return plainToInstance(AuthTokensResponseDto, result, { excludeExtraneousValues: true });
+    return {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+      memberships: result.memberships,
+    };
   }
 
   @Post('refresh')
-  async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<AuthTokensResponseDto> {
+  async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<any> {
     const raw = req.cookies?.[REFRESH_COOKIE_NAME];
     if (!raw) {
       throw new UnauthorizedException('No refresh token supplied.');
     }
     const result = await this.authService.refresh(raw);
     setRefreshCookie(res, result.refreshToken);
-    return plainToInstance(AuthTokensResponseDto, result, { excludeExtraneousValues: true });
+    return {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+      memberships: result.memberships,
+    };
   }
 
   @Post('verify-email')

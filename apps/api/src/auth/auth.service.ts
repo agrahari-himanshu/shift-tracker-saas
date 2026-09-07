@@ -215,6 +215,12 @@ export class AuthService {
       }
     }
 
+    // Fetch all memberships for context (frontend TDD §9 — AuthContext hydration).
+    const memberships = await this.prisma.companyMembership.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'asc' },
+    });
+
     const [, newRawRefreshToken] = await this.prisma.$transaction(async (tx) => {
       await tx.refreshToken.update({ where: { id: existing.id }, data: { revokedAt: new Date() } });
       const raw = generateRawToken();
@@ -230,7 +236,7 @@ export class AuthService {
       isPlatformAdmin: user.isPlatformAdmin,
     });
 
-    return { accessToken, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken: newRawRefreshToken };
+    return { accessToken, user, memberships, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken: newRawRefreshToken };
   }
 
   async sendVerificationEmail(userId: string, email: string): Promise<void> {
