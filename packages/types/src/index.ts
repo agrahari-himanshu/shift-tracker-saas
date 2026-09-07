@@ -5,6 +5,9 @@
  * `apps/api` and the generated `packages/api-client` (TDD §13).
  */
 
+// Common
+export * from './common/base.dto';
+
 // Auth
 export * from './auth/signup-request.dto';
 export * from './auth/login-request.dto';
