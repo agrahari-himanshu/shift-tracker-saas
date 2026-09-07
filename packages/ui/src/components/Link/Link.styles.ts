@@ -8,4 +8,4 @@ export const StyledLink = styled(MuiLink)(({ theme }) => ({
   '&:hover': {
     color: theme.palette.primary.dark,
   },
-}));
+})) as typeof MuiLink;

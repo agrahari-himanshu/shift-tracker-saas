@@ -5,11 +5,11 @@ import MuiStack from '@mui/material/Stack';
 export const LoaderRoot = styled(MuiStack)({
   alignItems: 'center',
   gap: '8px',
-});
+}) as typeof MuiStack;
 
 export const StyledCircularProgress = styled(MuiCircularProgress)(({ theme }) => ({
   color: theme.palette.primary.main,
-}));
+})) as typeof MuiCircularProgress;
 
 export const LOADER_SIZE_PX = {
   small: 16,

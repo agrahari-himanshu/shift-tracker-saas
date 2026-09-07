@@ -8,9 +8,9 @@ export const StyledLabel = styled(MuiFormLabel)(({ theme }) => ({
   '&.Mui-focused': {
     color: theme.palette.text.secondary,
   },
-}));
+})) as typeof MuiFormLabel;
 
 export const RequiredMarker = styled('span')(({ theme }) => ({
   color: theme.palette.error.main,
   marginLeft: '2px',
-}));
+})) as any;
