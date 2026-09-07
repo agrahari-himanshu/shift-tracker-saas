@@ -12,16 +12,18 @@
     "test:ui": "vitest --ui"
   },
   "dependencies": {
-    "react": "^19",
-    "react-dom": "^19",
-    "react-router": "^7",
-    "@shift-tracker/ui": "workspace:*",
-    "@shift-tracker/api-client": "workspace:*",
-    "@shift-tracker/types": "workspace:*",
-    "@mui/material": "^6",
     "@emotion/react": "^11",
     "@emotion/styled": "^11",
-    "constate": "^3.3"
+    "@mui/material": "^6",
+    "@shift-tracker/api-client": "workspace:*",
+    "@shift-tracker/types": "workspace:*",
+    "@shift-tracker/ui": "workspace:*",
+    "constate": "^3.3",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-hook-form": "^7.87.0",
+    "react-router": "^7",
+    "zod": "^4.5.4"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6",

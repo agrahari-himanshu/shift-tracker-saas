@@ -1,12 +1,20 @@
+import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import cookieParser from 'cookie-parser';
+import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  app.useLogger(app.get(Logger)); // nestjs-pino replaces Nest's default logger (TDD §14.1)
 
-  // Enable validation with strict rules (whitelist and forbid non-whitelisted properties)
+  app.use(cookieParser());
+
+  // Enable validation with strict rules (whitelist and forbid non-whitelisted).
+  // forbidNonWhitelisted matters specifically here: a client sending `companyId` in a
+  // request body must be rejected, not silently dropped (TDD §13.1).
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

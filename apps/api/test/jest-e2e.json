@@ -7,8 +7,11 @@
   "rootDir": ".",
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
+  "setupFiles": [
+    "<rootDir>/setup-env.ts"
+  ],
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": "<rootDir>/../tsconfig.json" }]
   },
   "moduleNameMapper": {
     "^@/(.*)$": "<rootDir>/../src/$1"
@@ -17,5 +20,7 @@
     "**/*.(t|j)s"
   ],
   "coverageDirectory": "../coverage",
-  "testTimeout": 30000
+  "testTimeout": 30000,
+  "maxWorkers": 1,
+  "forceExit": true
 }

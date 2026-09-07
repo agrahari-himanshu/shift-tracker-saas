@@ -61,6 +61,8 @@ model User {
   updatedFlags       CompanyFeatureFlag[] @relation("FlagUpdatedBy")
   refreshTokens      RefreshToken[]
   sentInvites        Invite[]             @relation("InviteSender")
+  emailVerificationTokens EmailVerificationToken[]
+  passwordResetTokens     PasswordResetToken[]
 
   @@index([email])
 }
@@ -73,6 +75,34 @@ model RefreshToken {
   revokedAt DateTime?
   expiresAt DateTime
   createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// Added in Phase 1 (backend-engineer): Phase 0's schema had no token store for
+// verify-email/forgot-password, unlike Invite/RefreshToken's tokenHash pattern (TDD §6/§6.4)
+// which this mirrors — only the SHA-256 hash is ever stored, the raw token exists only in the
+// emailed link. Not one of the two hand-edited-SQL models; a normal migration.
+model EmailVerificationToken {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
 
   @@index([userId])
 }
@@ -314,6 +344,19 @@ model CompanyFeatureFlag {
 
   @@unique([companyId, featureKey])
   @@index([companyId])
+}
+
+// Not tenant-owned (no companyId) — an email address can be suppressed independent of which
+// company's invite/verification/reset email bounced or complained (TDD §6.6). Populated by the
+// `notifications` module's SNS bounce/complaint BullMQ processor; `NotificationsService.send()`
+// checks this table first and no-ops rather than throwing against a suppressed address.
+model EmailSuppression {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  reason    String // "bounce" | "complaint"
+  createdAt DateTime @default(now())
+
+  @@index([email])
 }
 
 model PayrollAdjustmentPolicy {

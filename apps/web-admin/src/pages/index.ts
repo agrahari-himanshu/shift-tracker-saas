@@ -1,1 +1,6 @@
 export { DashboardPage } from './DashboardPage';
+export { SignupPage } from './SignupPage';
+export { LoginPage } from './LoginPage';
+export { ForgotPasswordPage } from './ForgotPasswordPage';
+export { ResetPasswordPage } from './ResetPasswordPage';
+export { TeamManagementPage } from './TeamManagementPage';

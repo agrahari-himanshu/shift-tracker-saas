@@ -1,33 +1,25 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { useState } from 'react';
+import createContainer from 'constate';
+import type { CompanyMembershipResponseDto, UserResponseDto } from '@shift-tracker/types';
 
-export interface User {
-  id: string;
-  email: string;
-  name: string;
+/**
+ * Raw auth context (frontend TDD §4.2) — state only. All login/signup/logout
+ * orchestration lives one level up, in the composed `useAuth` hook
+ * (`hooks/useAuth.ts`). No WS subscription — auth state changes only in
+ * response to this tab's own requests, never a realtime event (§4.2's table
+ * has no `AuthContext` row for that reason).
+ */
+export interface AuthContextInitialValue {
+  initialUser?: UserResponseDto | null;
+  initialMemberships?: CompanyMembershipResponseDto[];
 }
 
-export interface AuthContextValue {
-  user: User | null;
-  setUser: (user: User | null) => void;
-  isAuthenticated: boolean;
+function useAuthContextValue({ initialUser = null, initialMemberships = [] }: AuthContextInitialValue = {}) {
+  const [user, setUser] = useState<UserResponseDto | null>(initialUser);
+  const [memberships, setMemberships] = useState<CompanyMembershipResponseDto[]>(initialMemberships);
+  const [isLoading, setIsLoading] = useState(false);
+
+  return { user, setUser, memberships, setMemberships, isLoading, setIsLoading };
 }
 
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-
-  return (
-    <AuthContext.Provider value={{ user, setUser, isAuthenticated: !!user }}>
-      {children}
-    </AuthContext.Provider>
-  );
-}
-
-export function useAuthContext() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuthContext must be used within AuthProvider');
-  }
-  return context;
-}
+export const [AuthProvider, useAuthContext] = createContainer(useAuthContextValue);

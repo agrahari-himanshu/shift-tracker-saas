@@ -1,7 +1,14 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { PrismaService } from './common/prisma/prisma.service';
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import { APP_INTERCEPTOR, APP_FILTER } from '@nestjs/core';
+import { ClassSerializerInterceptor } from '@nestjs/common';
 import { HealthController } from './common/health/health.controller';
+import { PrismaModule } from './common/prisma/prisma.module';
+import { RedisModule } from './common/redis/redis.module';
+import { LoggerModule } from './common/logging/logger.module';
+import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter';
+import { TenantContextMiddleware } from './common/tenant/tenant-context.middleware';
 
 // Core module shells (will be populated in Phase 1+)
 import { AuthModule } from './auth/auth.module';
@@ -24,8 +31,13 @@ import { ReportingModule } from './reporting/reporting.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: '.env',
+      envFilePath: process.env.NODE_ENV === 'test' ? '.env.test' : '.env',
     }),
+    EventEmitterModule.forRoot(),
+    LoggerModule,
+    PrismaModule,
+    RedisModule,
+    AuditLogModule,
     // Core bounded-context modules
     AuthModule,
     PlatformAdminModule,
@@ -38,12 +50,18 @@ import { ReportingModule } from './reporting/reporting.module';
     DevicesModule,
     RealtimeModule,
     NotificationsModule,
-    AuditLogModule,
     FeatureFlagsModule,
     PayrollPoliciesModule,
     ReportingModule,
   ],
   controllers: [HealthController],
-  providers: [PrismaService],
+  providers: [
+    { provide: APP_INTERCEPTOR, useClass: ClassSerializerInterceptor },
+    { provide: APP_FILTER, useClass: GlobalHttpExceptionFilter },
+  ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(TenantContextMiddleware).forRoutes('*');
+  }
+}

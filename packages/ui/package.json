@@ -14,7 +14,10 @@
     }
   },
   "types": "dist/index.d.ts",
-  "files": ["dist", "src"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "scripts": {
     "build": "vite build",
     "build-storybook": "storybook build",
@@ -23,13 +26,17 @@
     "test:ui": "vitest --ui",
     "storybook": "storybook dev -p 6006"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@hookform/resolvers": "^5.9.1",
+    "react-hook-form": "^7.87.0",
+    "zod": "^4.5.4"
+  },
   "peerDependencies": {
-    "react": "^19",
-    "react-dom": "^19",
-    "@mui/material": "^6",
     "@emotion/react": "^11",
-    "@emotion/styled": "^11"
+    "@emotion/styled": "^11",
+    "@mui/material": "^6",
+    "react": "^19",
+    "react-dom": "^19"
   },
   "peerDependenciesMeta": {
     "@emotion/react": {
@@ -43,9 +50,9 @@
     "@emotion/react": "^11",
     "@emotion/styled": "^11",
     "@mui/material": "^6",
-    "@storybook/react": "^8.3",
     "@storybook/addon-interactions": "^8.3",
     "@storybook/addon-links": "^8.3",
+    "@storybook/react": "^8.3",
     "@testing-library/jest-dom": "^6",
     "@testing-library/react": "^16",
     "@testing-library/user-event": "^14",

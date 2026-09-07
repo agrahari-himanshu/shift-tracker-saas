@@ -1,18 +1,25 @@
-import { Suspense } from 'react';
+import { lazy, Suspense } from 'react';
 import { Routes, Route } from 'react-router';
-import { DashboardPage } from '@/pages';
+import { AuthProvider } from '@/contexts/AuthContext';
+
+// Route-based code splitting (frontend TDD §7.3) — every Page is its own lazy
+// chunk; the Suspense boundary lives here, once, at the router level.
+const LoginPage = lazy(() => import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const CompaniesPage = lazy(() => import('@/pages/CompaniesPage').then((m) => ({ default: m.CompaniesPage })));
+const FeatureFlagsPage = lazy(() =>
+  import('@/pages/FeatureFlagsPage').then((m) => ({ default: m.FeatureFlagsPage })),
+);
 
 export function App() {
   return (
-    <Routes>
-      <Route
-        index
-        element={
-          <Suspense fallback={<div>Loading...</div>}>
-            <DashboardPage />
-          </Suspense>
-        }
-      />
-    </Routes>
+    <AuthProvider>
+      <Suspense fallback={<div>Loading...</div>}>
+        <Routes>
+          <Route index element={<CompaniesPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/companies/:companyId/feature-flags" element={<FeatureFlagsPage />} />
+        </Routes>
+      </Suspense>
+    </AuthProvider>
   );
 }

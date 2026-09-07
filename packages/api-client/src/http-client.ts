@@ -100,6 +100,28 @@ export class ApiClient {
   }
 
   /**
+   * Perform PUT request.
+   * @param path - Relative URL path
+   * @param body - Request body object (will be JSON stringified)
+   * @param init - Optional fetch RequestInit
+   * @returns Parsed JSON response
+   */
+  async put<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method: 'PUT',
+      ...init,
+      headers: { ...this.getHeaders(), ...init?.headers },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    return response.json();
+  }
+
+  /**
    * Perform DELETE request.
    * @param path - Relative URL path
    * @param init - Optional fetch RequestInit

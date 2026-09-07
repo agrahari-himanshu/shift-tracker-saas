@@ -8,14 +8,14 @@
  */
 
 import { ApiClient, WsClient } from '@shift-tracker/api-client';
+import { getAccessToken } from './tokenStore';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
 const wsUrl = import.meta.env.VITE_WS_URL || 'http://localhost:3000';
 
-// Placeholder: auth token getter will be wired in Phase 1
-const getAuthToken = (): string | null => {
-  return localStorage.getItem('authToken');
-};
+// Access token lives in memory only (TDD §6, frontend TDD §11) — never localStorage,
+// never a frontend-readable cookie. Refresh happens via the httpOnly refresh cookie.
+const getAuthToken = (): string | null => getAccessToken();
 
 export const httpClient = new ApiClient({
   baseUrl: apiBaseUrl,

@@ -1,19 +1,27 @@
 {
   "name": "@shift-tracker/types",
   "version": "0.0.1",
+  "type": "commonjs",
   "private": true,
-  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
   },
-  "types": "dist/index.d.ts",
   "files": ["dist", "src"],
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest"
+  },
+  "dependencies": {
+    "class-validator": "^0.14.0",
+    "class-transformer": "^0.5.1",
+    "@nestjs/swagger": "^7.0.0",
+    "reflect-metadata": "^0.2.0"
   },
   "devDependencies": {
     "typescript": "^5.7",

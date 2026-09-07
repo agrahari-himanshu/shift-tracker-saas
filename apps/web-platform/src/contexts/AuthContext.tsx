@@ -1,33 +1,21 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { useState } from 'react';
+import createContainer from 'constate';
+import type { UserResponseDto } from '@shift-tracker/types';
 
-export interface User {
-  id: string;
-  email: string;
-  name: string;
+export interface AuthContextInitialValue {
+  initialUser?: UserResponseDto | null;
 }
 
-export interface AuthContextValue {
-  user: User | null;
-  setUser: (user: User | null) => void;
-  isAuthenticated: boolean;
+/**
+ * Raw auth context (frontend TDD §4.2) — state only, `web-platform`'s own copy
+ * (never shared with `web-admin`, FDD §9.1's app boundary). `initialUser` exists
+ * only so tests can seed state synchronously instead of racing an effect.
+ */
+function useAuthContextValue({ initialUser = null }: AuthContextInitialValue = {}) {
+  const [user, setUser] = useState<UserResponseDto | null>(initialUser);
+  const [isLoading, setIsLoading] = useState(false);
+
+  return { user, setUser, isLoading, setIsLoading };
 }
 
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-
-  return (
-    <AuthContext.Provider value={{ user, setUser, isAuthenticated: !!user }}>
-      {children}
-    </AuthContext.Provider>
-  );
-}
-
-export function useAuthContext() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuthContext must be used within AuthProvider');
-  }
-  return context;
-}
+export const [AuthProvider, useAuthContext] = createContainer(useAuthContextValue);
