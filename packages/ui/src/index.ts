@@ -32,6 +32,9 @@ export type { LabelProps } from './components/Label';
 export { Link } from './components/Link';
 export type { LinkProps } from './components/Link';
 
+export { Loader } from './components/Loader';
+export type { LoaderProps } from './components/Loader';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
