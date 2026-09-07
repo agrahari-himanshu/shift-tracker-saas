@@ -38,6 +38,9 @@ export type { LinkProps } from './components/Link';
 export { Loader } from './components/Loader';
 export type { LoaderProps } from './components/Loader';
 
+export { Tooltip } from './components/Tooltip';
+export type { TooltipProps } from './components/Tooltip';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';

@@ -6,6 +6,7 @@ import { MuiOutlinedInput } from './components/MuiOutlinedInput';
 import { MuiCheckbox, MuiFormControlLabel } from './components/MuiCheckbox';
 import { MuiDivider } from './components/MuiDivider';
 import { MuiIconButton } from './components/MuiIconButton';
+import { MuiTooltip } from './components/MuiTooltip';
 
 export { marineColors } from './palette';
 
@@ -24,6 +25,7 @@ export const theme = createTheme({
     MuiFormControlLabel,
     MuiDivider,
     MuiIconButton,
+    MuiTooltip,
     MuiCssBaseline: {
       styleOverrides: {
         body: {
