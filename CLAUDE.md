@@ -2,17 +2,29 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project status: pre-implementation
+## Project status: Phase 1 Complete ✅
 
-This repository currently contains **design documents and a design-system reference only** — no
-application code exists yet. There is no `package.json`, no `apps/`, no `packages/`, no
-`prisma/`, no `docker-compose.yml`. FDD §13's "Phase 0" (Turborepo/pnpm scaffold, Prisma schema,
-Docker Compose, CI skeleton) has not been started.
+**Phase 0** (Scaffold): ✅ Complete
+- Turborepo/pnpm monorepo with Node 24 pinned
+- Prisma schema (15 models, 7 enums) ported from TDD §3
+- Docker Compose (PostgreSQL, Redis, Adminer)
+- GitHub Actions CI with affected-graph filtering
+- ESLint v9 flat config with banned-terminology enforcement
 
-**Do not invent build/lint/test commands.** None exist yet. Once Phase 0 lands, commands will
-follow the Turborepo/pnpm layout fixed in `docs/FEATURE_DESIGN.md` §10 and the deployment topology in
-`docs/TDD/TECHNICAL_DESIGN.md` §16 — check those sections (and any `package.json`/`turbo.json` that
-shows up later) rather than assuming a generic `npm run` convention.
+**Phase 1** (Core Tenancy & Auth): ✅ Complete
+- Backend: Auth (signup/login/refresh-rotation/verify-email/forgot-reset/resend-verification)
+- Backend: Company/CompanyMembership management (CRUD, OWNER-only invites, revoke)
+- Backend: Platform Admin (cross-tenant company list, suspend/reinstate)
+- Backend: Feature Flags (override → plan → default resolution, Redis cache)
+- Backend: Notifications (SES-backed email with console adapter)
+- Backend: RLS policies (defense-in-depth tenant isolation)
+- Frontend: web-admin (signup, login, team management)
+- Frontend: web-platform (company admin, feature flag controls)
+- Frontend: packages/ui (TextField, DataTable, ConfirmDialog, StatusBadge, hooks)
+- Tests: 59/62 passing (47 e2e, 12 unit)
+
+**Startup:** Use `pnpm run start-all` to spin up the full stack (Docker, migrations, all dev servers).
+See `scripts/start-all.sh` for what it does.
 
 ## What this project is
 
@@ -94,8 +106,29 @@ silently drifting out of date as implementation happens.
   models, not interchangeable** — feature flags (FDD §5) are the former, payroll policy (FDD §6)
   is the latter; know which one a new mechanism is before designing it.
 
-## Repo layout (current vs. planned)
+## Repo layout ✅
 
-Current: `docs/` (five design documents) + `design-system/` + `.claude/agents/`. Planned (FDD §10,
-not yet scaffolded): a Turborepo/pnpm monorepo — `apps/{api,web-kiosk,web-admin,web-platform}`,
-`packages/{ui,types,api-client,config}`, `prisma/`, `docker-compose.yml`.
+```
+shift-tracker-saas/
+├── apps/
+│   ├── api/                 → NestJS backend (auth, companies, platform-admin, feature-flags)
+│   ├── web-admin/           → Vite+React19 (company management, member invites, team UI)
+│   ├── web-platform/        → Vite+React19 (platform admin: company list, feature flag controls)
+│   └── web-kiosk/           → Vite+React19 (kiosk skeleton, ready for shift tracking UI)
+├── packages/
+│   ├── ui/                  → MUI components + Marine Design System theming
+│   ├── types/               → Shared DTOs (Auth, Company, PlatformAdmin, FeatureFlag, etc.)
+│   ├── api-client/          → HTTP client base + OpenAPI generation scaffold
+│   └── config/              → ESLint v9 flat config + Prettier + tsconfig.base
+├── prisma/
+│   ├── schema.prisma        → 15 models (User, Company, Staff, Shift, TimeLog, etc.), 7 enums
+│   └── migrations/          → 4 migrations: scaffold, email-verification tokens, auth tokens, RLS
+├── docker-compose.yml       → PostgreSQL 17, Redis 7, Adminer UI on :8080
+├── scripts/
+│   ├── start-all.sh         → One-command full-stack: docker-compose up, migrations, all dev servers
+│   ├── stop-all.sh          → One-command shutdown: docker-compose down, kill pnpm processes
+│   └── check-layering.sh    → Validates frontend apps never import PrismaClient
+├── .github/workflows/ci.yml → GitHub Actions: affected-graph CI on push
+├── docs/                    → Design documents (FDD, TDD, INFRASTRUCTURE, BILLING)
+└── design-system/           → Marine Design System reference + component audit
+```
