@@ -1,10 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
-import { REDIS_CLIENT } from '../common/redis/redis.module';
-import type Redis from 'ioredis';
+import { FeatureFlagCacheService } from '../common/cache/feature-flag-cache.service';
 import { PLAN_CONTEXT_RESOLVER, PlanContextResolver } from './plan-context.resolver';
-
-const CACHE_TTL_SECONDS = 300;
 
 /**
  * TDD §7.2 (corrected resolution order): override wins outright; otherwise, IF there's an
@@ -16,18 +13,13 @@ const CACHE_TTL_SECONDS = 300;
 export class FeatureFlagService {
   constructor(
     private readonly prisma: PrismaService,
-    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly cache: FeatureFlagCacheService,
     @Inject(PLAN_CONTEXT_RESOLVER) private readonly planContext: PlanContextResolver,
   ) {}
 
-  private cacheKey(companyId: string, key: string): string {
-    return `flags:${companyId}:${key}`;
-  }
-
   async isEnabled(companyId: string, key: string): Promise<boolean> {
-    const cacheKey = this.cacheKey(companyId, key);
-    const cached = await this.redis.get(cacheKey);
-    if (cached !== null) return cached === '1';
+    const cached = await this.cache.getFeatureFlagCache(companyId, key);
+    if (cached !== null) return cached;
 
     const [feature, override, plan] = await Promise.all([
       this.prisma.feature.findUniqueOrThrow({ where: { key } }),
@@ -40,7 +32,7 @@ export class FeatureFlagService {
     const enabled =
       override?.enabled ?? (plan.hasActivePlan ? plan.featureKeys.includes(key) : feature.defaultEnabled);
 
-    await this.redis.set(cacheKey, enabled ? '1' : '0', 'EX', CACHE_TTL_SECONDS);
+    await this.cache.setFeatureFlagCache(companyId, key, enabled);
     return enabled;
   }
 
@@ -76,7 +68,7 @@ export class FeatureFlagService {
     });
 
     // Invalidate synchronously with the write — a same-request read must never see a stale value.
-    await this.redis.del(this.cacheKey(companyId, key));
+    await this.cache.deleteFeatureFlagCache(companyId, key);
     return result;
   }
 }

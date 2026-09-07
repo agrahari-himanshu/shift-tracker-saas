@@ -1,17 +1,20 @@
 import { FeatureFlagService } from './feature-flag.service';
 import type { PlanContext, PlanContextResolver } from './plan-context.resolver';
 
-function makeRedisStub() {
-  const store = new Map<string, string>();
+function makeCacheStub() {
+  const store = new Map<string, boolean>();
   return {
-    get: jest.fn(async (key: string) => store.get(key) ?? null),
-    set: jest.fn(async (key: string, value: string) => {
-      store.set(key, value);
-      return 'OK';
+    getFeatureFlagCache: jest.fn(async (companyId: string, featureKey: string) => {
+      const key = `flags:${companyId}:${featureKey}`;
+      return store.has(key) ? store.get(key) ?? null : null;
     }),
-    del: jest.fn(async (key: string) => {
+    setFeatureFlagCache: jest.fn(async (companyId: string, featureKey: string, enabled: boolean) => {
+      const key = `flags:${companyId}:${featureKey}`;
+      store.set(key, enabled);
+    }),
+    deleteFeatureFlagCache: jest.fn(async (companyId: string, featureKey: string) => {
+      const key = `flags:${companyId}:${featureKey}`;
       store.delete(key);
-      return 1;
     }),
   };
 }
@@ -40,36 +43,36 @@ class StubResolver implements PlanContextResolver {
 describe('FeatureFlagService.isEnabled resolution order (TDD §7.2)', () => {
   it('override wins outright, even over an active plan that would otherwise grant it', async () => {
     const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: false }, { enabled: true });
-    const redis = makeRedisStub();
+    const cache = makeCacheStub();
     const resolver = new StubResolver({ hasActivePlan: true, featureKeys: [], limits: {} });
-    const service = new FeatureFlagService(prisma as any, redis as any, resolver);
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
 
     expect(await service.isEnabled('c1', 'AI_SCHEDULING')).toBe(true);
   });
 
   it('an active plan with an empty featureKeys list is a real restriction (does not fall back to defaultEnabled=true)', async () => {
     const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: true }, null);
-    const redis = makeRedisStub();
+    const cache = makeCacheStub();
     const resolver = new StubResolver({ hasActivePlan: true, featureKeys: [], limits: {} });
-    const service = new FeatureFlagService(prisma as any, redis as any, resolver);
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
 
     expect(await service.isEnabled('c1', 'AI_SCHEDULING')).toBe(false);
   });
 
   it('no active plan at all falls back to the catalog default', async () => {
     const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: true }, null);
-    const redis = makeRedisStub();
+    const cache = makeCacheStub();
     const resolver = new StubResolver({ hasActivePlan: false, featureKeys: [], limits: {} });
-    const service = new FeatureFlagService(prisma as any, redis as any, resolver);
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
 
     expect(await service.isEnabled('c1', 'AI_SCHEDULING')).toBe(true);
   });
 
   it('caches the resolved value and reads it back without re-querying Prisma', async () => {
     const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: true }, null);
-    const redis = makeRedisStub();
+    const cache = makeCacheStub();
     const resolver = new StubResolver({ hasActivePlan: false, featureKeys: [], limits: {} });
-    const service = new FeatureFlagService(prisma as any, redis as any, resolver);
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
 
     await service.isEnabled('c1', 'AI_SCHEDULING');
     await service.isEnabled('c1', 'AI_SCHEDULING');
@@ -78,12 +81,12 @@ describe('FeatureFlagService.isEnabled resolution order (TDD §7.2)', () => {
 
   it('setOverride invalidates the cache synchronously with the write', async () => {
     const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: false }, null);
-    const redis = makeRedisStub();
+    const cache = makeCacheStub();
     const resolver = new StubResolver({ hasActivePlan: false, featureKeys: [], limits: {} });
-    const service = new FeatureFlagService(prisma as any, redis as any, resolver);
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
 
     await service.isEnabled('c1', 'AI_SCHEDULING'); // populates cache with "false"
     await service.setOverride('c1', 'AI_SCHEDULING', true, 'user-1');
-    expect(redis.del).toHaveBeenCalledWith('flags:c1:AI_SCHEDULING');
+    expect(cache.deleteFeatureFlagCache).toHaveBeenCalledWith('c1', 'AI_SCHEDULING');
   });
 });
