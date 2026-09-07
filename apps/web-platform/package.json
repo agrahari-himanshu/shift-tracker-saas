@@ -1,0 +1,37 @@
+{
+  "name": "@shift-tracker/web-platform",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "test": "vitest",
+    "test:ui": "vitest --ui"
+  },
+  "dependencies": {
+    "react": "^19",
+    "react-dom": "^19",
+    "react-router": "^7",
+    "@shift-tracker/ui": "workspace:*",
+    "@shift-tracker/api-client": "workspace:*",
+    "@shift-tracker/types": "workspace:*",
+    "@mui/material": "^6",
+    "@emotion/react": "^11",
+    "@emotion/styled": "^11",
+    "constate": "^3.3"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6",
+    "@testing-library/react": "^16",
+    "@testing-library/user-event": "^14",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^4",
+    "typescript": "^5.7",
+    "vite": "^6",
+    "vitest": "^2.1"
+  }
+}
