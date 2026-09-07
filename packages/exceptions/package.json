@@ -1,0 +1,18 @@
+{
+  "name": "@shift-tracker/exceptions",
+  "version": "1.0.0",
+  "type": "commonjs",
+  "private": true,
+  "description": "Reusable custom exceptions for Shift Tracker",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@nestjs/common": "^10.4.22"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4"
+  }
+}

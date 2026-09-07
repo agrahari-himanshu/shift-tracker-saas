@@ -1,0 +1,22 @@
+{
+  "name": "@shift-tracker/decorators",
+  "version": "1.0.0",
+  "type": "commonjs",
+  "private": true,
+  "description": "Reusable NestJS decorators for Shift Tracker",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@nestjs/common": "^10.4.22"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.12",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.2",
+    "typescript": "^5.5.4"
+  }
+}
