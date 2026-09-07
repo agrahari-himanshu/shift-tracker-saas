@@ -18,7 +18,7 @@ function Guarded() {
 const renderGuarded = (isPlatformAdmin: boolean) =>
   render(
     <AuthProvider
-      initialUser={{ id: 'u1', email: 'a@b.com', emailVerifiedAt: '2026-01-01', isPlatformAdmin, createdAt: '2026-01-01' }}
+      initialUser={{ id: 'u1', email: 'a@b.com', emailVerifiedAt: new Date('2026-01-01'), isPlatformAdmin, createdAt: new Date('2026-01-01') }}
     >
       <Guarded />
     </AuthProvider>,

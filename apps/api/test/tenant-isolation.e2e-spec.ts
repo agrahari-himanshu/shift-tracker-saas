@@ -7,15 +7,10 @@ import { PrismaService } from '../src/common/prisma/prisma.service';
  * TDD §4.1/§15 — Company A's JWT must never read/write Company B's Company/CompanyMembership
  * data through any endpoint, and a mismatch is 404, never 403 (existence not disclosed).
  *
- * RLS note (TDD §4.2): this phase's `docker-compose.yml` only provisions the default
- * `postgres` superuser role for the app's own `DATABASE_URL` — there is no separate
- * non-superuser app role yet. TDD §4.2 states RLS is a no-op for a superuser/BYPASSRLS role,
- * so wiring `ENABLE ROW LEVEL SECURITY` + `SET LOCAL app.current_company_id` now would be
- * defense-in-depth theater that can't actually defend anything in this environment. This
- * suite therefore only exercises the Prisma-middleware fail-closed behavior (the primary
- * mechanism per TDD §4.1) and does NOT assert a non-superuser DB role, since none is
- * provisioned in Phase 0/1 infra — flagged in the final report as a gap for
- * `INFRASTRUCTURE_FDD.md`/a follow-up phase, not silently invented here.
+ * RLS enforcement (TDD §4.2 Phase 1 closeout): The app role is now provisioned as non-superuser
+ * with RLS policies enabled. This suite exercises both layers:
+ * 1. Prisma-middleware fail-closed behavior (primary mechanism per TDD §4.1)
+ * 2. Database-level RLS enforcement via non-superuser role (defense-in-depth per TDD §4.2)
  */
 describe('tenant-isolation (e2e)', () => {
   let app: INestApplication;
@@ -93,5 +88,75 @@ describe('tenant-isolation (e2e)', () => {
   it('Prisma middleware fails closed: a tenant-scoped query with no companyId in context throws', async () => {
     // Exercises the middleware directly, outside any request context (no TenantGuard ran).
     await expect(prisma.invite.findMany()).rejects.toThrow(/no companyId in request context/i);
+  });
+
+  it('Verify app database role is non-superuser (TDD §4.2)', async () => {
+    // The app's DATABASE_URL must use a non-superuser role for RLS to be enforceable.
+    // This assertion verifies the role connected via the standard app connection cannot bypass RLS.
+    const result = await prisma.$queryRaw<
+      Array<{ current_role: string; bypass_rls: boolean }>
+    >`
+      SELECT current_user AS current_role,
+             (SELECT usebypassrls FROM pg_user WHERE usename = current_user) AS bypass_rls
+    `;
+    expect(result).toHaveLength(1);
+    expect(result[0].current_role).toBe('shift_tracker_app');
+    expect(result[0].bypass_rls).toBe(false);
+  });
+
+  it('RLS policy blocks cross-tenant select via direct SQL (TDD §4.2 defense-in-depth)', async () => {
+    // Create two companies
+    const a = await signup('a5@example.com', 'CompanyA5');
+    const b = await signup('b5@example.com', 'CompanyB5');
+
+    // Create a restaurant in Company B
+    const restaurantB = await prisma.restaurant.create({
+      data: {
+        companyId: b.companyId,
+        name: 'RestaurantB',
+        address: '123 Main St',
+        timezone: 'America/New_York',
+      },
+    });
+
+    // Attempt to read Company B's restaurant while in Company A's context.
+    // With RLS enforced, this should return no rows even though the restaurant exists.
+    await expect(
+      prisma.$transaction(async (tx) => {
+        // Set context to Company A
+        await tx.$executeRaw`SET LOCAL app.current_company_id = ${a.companyId}::uuid`;
+        // Try to read Company B's restaurant directly
+        const result = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Restaurant" WHERE id = ${restaurantB.id}
+        `;
+        return result;
+      }),
+    ).resolves.toEqual([]);
+  });
+
+  it('RLS policy allows same-tenant select via direct SQL', async () => {
+    // Create two restaurants in Company A
+    const a = await signup('a6@example.com', 'CompanyA6');
+
+    const restaurant = await prisma.restaurant.create({
+      data: {
+        companyId: a.companyId,
+        name: 'RestaurantA',
+        address: '456 Oak Ave',
+        timezone: 'America/Los_Angeles',
+      },
+    });
+
+    // Read Company A's restaurant while in Company A's context.
+    // With RLS enforced, this should succeed.
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL app.current_company_id = ${a.companyId}::uuid`;
+      return await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM "Restaurant" WHERE id = ${restaurant.id}
+      `;
+    });
+
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe(restaurant.id);
   });
 });

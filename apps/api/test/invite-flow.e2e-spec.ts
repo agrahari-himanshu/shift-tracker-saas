@@ -119,7 +119,7 @@ describe('invite-flow (e2e)', () => {
 
   it('a non-OWNER cannot send an invite', async () => {
     // Phase 1 has no MANAGER role exercised (no Restaurant yet), so this is proven by
-    // rejecting a request whose JWT role isn't OWNER at all — simulated by tampering the
+    // rejecting a request whose JWT role isn't OWNER at all — simulated by modifying the
     // membership role directly (a MANAGER company-membership role does not exist in the
     // CompanyMembershipRole enum yet, so we instead prove the RolesGuard rejects a request
     // with no OWNER role by removing the membership's role match at the JWT level via a second

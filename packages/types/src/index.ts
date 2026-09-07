@@ -29,5 +29,6 @@ export * from './platform-admin/platform-company-response.dto';
 export * from './platform-admin/list-companies-query.dto';
 
 // Feature flags
+export * from './feature-flags/feature-flags.types';
 export * from './feature-flags/feature-flag-response.dto';
 export * from './feature-flags/set-feature-flag-request.dto';

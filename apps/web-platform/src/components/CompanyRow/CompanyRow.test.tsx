@@ -5,7 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
 import { CompanyRow } from './CompanyRow';
 
-const activeCompany = { id: 'c1', name: 'Acme', slug: 'acme', status: 'ACTIVE' as const, ownerEmail: 'owner@acme.com', createdAt: '2026-01-01' };
+const activeCompany = { id: 'c1', name: 'Acme', slug: 'acme', status: 'ACTIVE' as const, planStatus: 'ACTIVE' as const, ownerUserId: 'u1', ownerEmail: 'owner@acme.com', createdAt: new Date('2026-01-01') };
 const suspendedCompany = { ...activeCompany, id: 'c2', status: 'SUSPENDED' as const };
 
 const renderWithTheme = (component: React.ReactNode) => render(<ThemeProvider theme={theme}>{component}</ThemeProvider>);

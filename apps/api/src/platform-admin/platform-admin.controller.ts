@@ -22,6 +22,12 @@ export class PlatformAdminController {
     return plainToInstance(PaginatedPlatformCompaniesResponseDto, result, { excludeExtraneousValues: true });
   }
 
+  @Get(':id')
+  async getCompany(@Param('id') id: string): Promise<PlatformCompanyResponseDto> {
+    const company = await this.platformAdminService.getCompany(id);
+    return plainToInstance(PlatformCompanyResponseDto, company, { excludeExtraneousValues: true });
+  }
+
   @Post(':id/suspend')
   @Audit({ action: 'company.suspended', entityType: 'Company' })
   async suspend(@Param('id') id: string): Promise<PlatformCompanyResponseDto> {

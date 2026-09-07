@@ -5,9 +5,9 @@
  * `user.isPlatformAdmin`, `hooks/useRequirePlatformAdmin.ts`) — there is no
  * separate platform login endpoint.
  */
-import type { AuthResponseDto, LoginRequestDto } from '@shift-tracker/types';
+import type { AuthTokensResponseDto, LoginRequestDto } from '@shift-tracker/types';
 import { httpClient } from './apiClient';
 
 export const authService = {
-  login: (body: LoginRequestDto) => httpClient.post<AuthResponseDto>('/auth/login', body),
+  login: (body: LoginRequestDto) => httpClient.post<AuthTokensResponseDto>('/auth/login', body),
 };

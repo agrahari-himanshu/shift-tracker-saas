@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Delete, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, Patch, Post, Delete, Query, UseGuards, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import {
@@ -97,9 +97,6 @@ export class CompaniesController {
     this.assertOwnCompany(user, id);
     // TODO(Phase 2): add the MANAGER branch — restaurant-filtered entries only, once
     // RestaurantManager rows exist to filter by (plan §2.2 US-2.5's deliberate narrowing).
-    if (user.role !== 'OWNER') {
-      throw new ForbiddenException();
-    }
     const result = await this.companiesService.listAuditLog(id, Number(page), Number(pageSize));
     return plainToInstance(PaginatedAuditLogResponseDto, result, { excludeExtraneousValues: true });
   }
@@ -114,9 +111,6 @@ export class CompaniesController {
   ): Promise<PaginatedMembersResponseDto> {
     this.assertOwnCompany(user, id);
     // TODO(Phase 2): add the MANAGER branch — when RestaurantManager rows exist
-    if (user.role !== 'OWNER') {
-      throw new ForbiddenException();
-    }
     const result = await this.companiesService.listMembers(id, Number(page), Number(pageSize));
     return plainToInstance(PaginatedMembersResponseDto, result, { excludeExtraneousValues: true });
   }

@@ -29,6 +29,10 @@ export class PlatformCompanyResponseDto {
 
   @Expose()
   @ApiProperty()
+  ownerEmail!: string;
+
+  @Expose()
+  @ApiProperty()
   createdAt!: Date;
 }
 

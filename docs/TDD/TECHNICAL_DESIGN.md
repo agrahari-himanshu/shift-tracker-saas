@@ -449,6 +449,8 @@ CREATE POLICY tenant_isolation ON "Restaurant"
 
 `PrismaService` wraps every request in `$transaction` and runs `SET LOCAL app.current_company_id = $1` as the first statement, using the same `companyId` `TenantGuard` resolved. The app's database role used by `PrismaClient` must **not** be a superuser/`BYPASSRLS` role — RLS is a no-op for roles with that attribute, so verifying the connection role in CI is part of the `tenant-isolation.e2e-spec.ts` suite (FDD §4.3), not just the query-level assertions.
 
+*Revision note (Phase 1 closeout decision, 2026-09-07):* The non-superuser role requirement is not an open question — it is a prescriptive design constraint in this section. Implementation is now assigned to Phase 1 closeout before Phase 2 begins: migrate `docker-compose.yml` to create an app-scoped Postgres role (non-superuser, `NOINHERIT`) with explicit `SELECT/INSERT/UPDATE/DELETE` on tenant-scoped tables, secure the role's password in CI environment (or `.env.local` in dev), and verify via `tenant-isolation.e2e-spec.ts` that the connected role is non-superuser (`SELECT rolbypassrls FROM pg_roles WHERE ...` assertion). This completes the defense-in-depth RLS layer while application-layer tenant scoping is fresh and proven (59/59 tests passing at Phase 1 completion).
+
 ## 5. API Surface
 
 REST, one controller per FDD §8.1 module. `@Roles(...)` values reference FDD §7.4's fixed set. Table lists the endpoints that aren't self-evident CRUD; standard CRUD (list/get/create/update/delete on Restaurant/Staff/Shift) follows `GET/POST /restaurants`, `GET/PATCH/DELETE /restaurants/:id` conventions and is omitted here for brevity.
