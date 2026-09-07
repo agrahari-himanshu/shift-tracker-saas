@@ -1,0 +1,55 @@
+import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
+import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+
+  // Enable validation with strict rules (whitelist and forbid non-whitelisted properties)
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: {
+        enableImplicitConversion: true,
+      },
+    }),
+  );
+
+  // Enable CORS for development
+  if (process.env.NODE_ENV !== 'production') {
+    app.enableCors({
+      origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175'],
+      credentials: true,
+    });
+  }
+
+  // Setup Swagger documentation
+  const config = new DocumentBuilder()
+    .setTitle(process.env.SWAGGER_TITLE || 'Shift Tracker API')
+    .setDescription(process.env.SWAGGER_DESCRIPTION || 'Shift Tracker SaaS Backend API')
+    .setVersion(process.env.SWAGGER_VERSION || '1.0.0')
+    .addBearerAuth(
+      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      'access-token',
+    )
+    .build();
+
+  const document = SwaggerModule.createDocument(app, config);
+  SwaggerModule.setup('api/docs', app, document);
+
+  const port = process.env.PORT || 3000;
+  const host = process.env.HOST || '0.0.0.0';
+
+  await app.listen(port, host, () => {
+    console.log(`Application is running on http://${host}:${port}`);
+    console.log(`Swagger documentation available at http://${host}:${port}/api/docs`);
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('Bootstrap failed:', err);
+  process.exit(1);
+});

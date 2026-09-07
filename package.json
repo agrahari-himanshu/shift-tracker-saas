@@ -1,0 +1,27 @@
+{
+  "name": "shift-tracker-saas",
+  "version": "0.0.1",
+  "description": "Shift Tracker SaaS - Multi-tenant workforce management platform",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.12.3",
+  "engines": {
+    "node": ">=24 <25",
+    "pnpm": "^10.12.3"
+  },
+  "scripts": {
+    "db:generate": "prisma generate --schema=prisma/schema.prisma",
+    "db:migrate:dev": "prisma migrate dev --schema=prisma/schema.prisma",
+    "db:migrate:deploy": "prisma migrate deploy --schema=prisma/schema.prisma",
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "check:layering": "bash scripts/check-layering.sh"
+  },
+  "devDependencies": {
+    "prisma": "^5.0.0",
+    "turbo": "^2.4.0"
+  }
+}

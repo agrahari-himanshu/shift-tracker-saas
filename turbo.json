@@ -1,0 +1,32 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": [
+    "package.json",
+    ".env",
+    ".env.example"
+  ],
+  "globalEnv": [
+    "NODE_ENV",
+    "TURBO_CI"
+  ],
+  "tasks": {
+    "build": {
+      "outputs": ["dist/**"],
+      "cache": true
+    },
+    "dev": {
+      "cache": false,
+      "interactive": true
+    },
+    "lint": {
+      "cache": false
+    },
+    "typecheck": {
+      "cache": false
+    },
+    "test": {
+      "cache": false,
+      "outputs": ["coverage/**"]
+    }
+  }
+}

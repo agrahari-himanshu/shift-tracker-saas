@@ -1,0 +1,1011 @@
+# Shift Tracker SaaS — Technical Design Document
+
+Status: Draft v1 (pending review)
+Source spec: [`FEATURE_DESIGN.md`](../FEATURE_DESIGN.md) (FDD) — this document elaborates that spec's *what/why* into *how*: schema, API surface, algorithms, and sequencing. Section numbers below are independent of the FDD's; cross-references cite the FDD section in parentheses, e.g. "(FDD §6)".
+
+## 1. Purpose
+
+The FDD fixes the product shape and the architectural decisions that were actually debated (multi-tenancy model, feature flags vs. payroll policy, device trust). This document fixes everything an engineer needs to start building against a stable contract: the Prisma schema, the module/endpoint map, the concrete algorithms for payroll adjustment and tenant scoping, the WebSocket event catalog, and the Redis key layout. Where the FDD leaves a decision implicit ("computed once at clock-out"), this document makes it explicit (the exact formula, in what order, stored where).
+
+Nothing here should contradict the FDD. If a decision made here turns out to need a product-level tradeoff the FDD didn't already settle, that's a signal to go back and amend the FDD first, not to quietly decide it here.
+
+## 2. Architecture Overview
+
+```
+                         ┌─────────────────────────────────────────┐
+                         │              apps/api (NestJS)           │
+                         │                                          │
+  apps/web-kiosk  ──────▶│  HTTP (REST)         WS (Socket.io)      │◀────── apps/web-admin
+  apps/web-platform ────▶│                                          │
+                         │  Guards → Controllers → Services →       │
+                         │  Repositories (Prisma)                    │
+                         └───────────────┬──────────────┬───────────┘
+                                         │              │
+                              ┌──────────▼───┐   ┌──────▼───────┐
+                              │  PostgreSQL   │   │    Redis      │
+                              │ (RLS enabled) │   │ (4 uses, §12) │
+                              └───────────────┘   └───────────────┘
+                                                          ▲
+                                                   ┌──────┴───────┐
+                                                   │ BullMQ worker │
+                                                   │ (same process │
+                                                   │  or separate) │
+                                                   └───────────────┘
+```
+
+Single NestJS app (`apps/api`) exposes both REST controllers and a Socket.io gateway from one process in dev; BullMQ workers can be split into a separate process at scale (queue consumer is decoupled from the HTTP server by design — see §9). All three frontends talk to the same backend; there is no per-app backend.
+
+## 3. Database Schema (Prisma)
+
+Full `schema.prisma` model set implementing FDD §4.2. Field types/nullability are decided here; the FDD only listed field names.
+
+```prisma
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CompanyMembershipRole {
+  OWNER
+}
+
+enum PlanStatus {
+  ACTIVE      // billing seam (FDD §3) — unused until Billing FDD lands
+  NONE
+}
+
+enum CompanyStatus {
+  ACTIVE
+  SUSPENDED   // Platform Admin action, reversible; distinct from isDeleted (FDD §4.2)
+}
+
+enum InviteRole {
+  OWNER
+  MANAGER
+}
+
+enum ShiftSource {
+  MANUAL
+  AI_GENERATED
+}
+
+enum PolicyScope {
+  COMPANY
+  RESTAURANT
+}
+
+enum RoundingDirection {
+  NEAREST
+  UP
+  DOWN
+}
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  passwordHash      String
+  emailVerifiedAt   DateTime?
+  isPlatformAdmin   Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  ownedCompanies    Company[]            @relation("CompanyOwner")
+  memberships       CompanyMembership[]
+  restaurantManagers RestaurantManager[]
+  auditLogs         AuditLog[]           @relation("AuditActor")
+  updatedFlags      CompanyFeatureFlag[] @relation("FlagUpdatedBy")
+  refreshTokens     RefreshToken[]
+  sentInvites       Invite[]             @relation("InviteSender")
+
+  @@index([email])
+}
+
+model RefreshToken {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  tokenHash   String    @unique
+  revokedAt   DateTime?
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model Company {
+  id           String    @id @default(uuid())
+  name         String
+  slug         String    @unique
+  status       CompanyStatus @default(ACTIVE) // resolves gap flagged in review: suspend/reinstate had no backing field
+  planStatus   PlanStatus @default(NONE)
+  ownerUserId  String
+  owner        User      @relation("CompanyOwner", fields: [ownerUserId], references: [id])
+  isDeleted    Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  memberships       CompanyMembership[]
+  restaurants       Restaurant[]
+  featureFlags      CompanyFeatureFlag[]
+  payrollPolicies   PayrollAdjustmentPolicy[]
+  auditLogs         AuditLog[]
+  invites           Invite[]
+
+  @@index([slug])
+}
+
+model CompanyMembership {
+  id        String                 @id @default(uuid())
+  userId    String
+  companyId String
+  role      CompanyMembershipRole
+  user      User                   @relation(fields: [userId], references: [id])
+  company   Company                @relation(fields: [companyId], references: [id])
+  createdAt DateTime               @default(now())
+
+  @@unique([userId, companyId])
+  @@index([companyId])
+}
+
+model Restaurant {
+  id                  String    @id @default(uuid())
+  companyId           String
+  company             Company   @relation(fields: [companyId], references: [id])
+  name                String
+  address              String
+  timezone             String   // IANA tz, e.g. "America/New_York" — all shift/timelog math is done in this tz
+  deviceAuthRequired   Boolean  @default(false)
+  isDeleted            Boolean  @default(false)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  managers    RestaurantManager[]
+  staff       Staff[]
+  shifts      Shift[]
+  timeLogs    TimeLog[]
+  devices     Device[]
+  enrollmentCodes DeviceEnrollmentCode[]
+  payrollPolicies PayrollAdjustmentPolicy[]
+
+  @@index([companyId])
+}
+
+model RestaurantManager {
+  id           String     @id @default(uuid())
+  userId       String
+  restaurantId String
+  companyId    String     // denormalized (FDD §4.3) — this join table is tenant-owned like any
+                            // other; added so it actually gets both enforcement layers (§4.1/§4.2)
+                            // instead of silently falling outside both
+  user         User       @relation(fields: [userId], references: [id])
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@unique([userId, restaurantId])
+  @@index([restaurantId])
+  @@index([companyId])
+}
+
+model Staff {
+  id                String    @id @default(uuid())
+  restaurantId      String
+  companyId         String    // denormalized (FDD §4.3)
+  restaurant        Restaurant @relation(fields: [restaurantId], references: [id])
+  name              String
+  pinHash           String
+  weeklyHourCap     Decimal?  @db.Decimal(6, 2)
+  employmentDetails Json?     // free-form — title, hourly rate display, etc.; not used in payroll math
+  isDeleted         Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  shifts    Shift[]
+  timeLogs  TimeLog[]
+
+  @@index([companyId])
+  @@index([restaurantId])
+  @@unique([restaurantId, pinHash]) // PIN uniqueness is per-restaurant, not global
+}
+
+model Shift {
+  id           String      @id @default(uuid())
+  restaurantId String
+  companyId    String
+  staffId      String
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id])
+  staff        Staff       @relation(fields: [staffId], references: [id])
+  startTime    DateTime
+  endTime      DateTime
+  source       ShiftSource @default(MANUAL)
+  draftBatchId String?     // set only for source=AI_GENERATED, until published (§11)
+  publishedAt  DateTime?   // null = draft, excluded from staff/kiosk-facing queries (§11)
+  isDeleted    Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@index([companyId])
+  @@index([restaurantId, startTime])
+  @@index([staffId, startTime])
+  @@index([draftBatchId])
+}
+
+model TimeLog {
+  id                       String    @id @default(uuid())
+  restaurantId             String
+  companyId                String
+  staffId                  String
+  restaurant               Restaurant @relation(fields: [restaurantId], references: [id])
+  staff                    Staff      @relation(fields: [staffId], references: [id])
+  clockInAt                DateTime
+  clockOutAt               DateTime?
+  breakStartAt             DateTime?
+  breakEndAt               DateTime?
+  breakMinutes             Int?       // computed at clock-out, §8
+  paidMinutes              Int?       // computed at clock-out, §8
+  adjustmentPolicySnapshot Json?      // full PayrollAdjustmentPolicy fields as applied, §8
+  deviceId                 String?
+  device                   Device?    @relation(fields: [deviceId], references: [id])
+  abandonedAlertSentAt     DateTime?  // set once the §8.4 alert fires, so it never re-fires for the same TimeLog
+  autoClosedAt             DateTime?  // set if §8.4's safety-net auto-close wrote clockOutAt, not the staff member
+  isDeleted                Boolean    @default(false)
+  createdAt                DateTime   @default(now())
+  updatedAt                DateTime   @updatedAt
+
+  @@index([companyId])
+  @@index([restaurantId, clockInAt])
+  @@index([staffId, clockInAt])
+}
+
+model Device {
+  id              String    @id @default(uuid())
+  restaurantId    String
+  companyId       String
+  restaurant      Restaurant @relation(fields: [restaurantId], references: [id])
+  secretHash      String     // hash of the enrollment secret used to mint currentTokenId
+  currentTokenId  String     @unique // jti of the currently-valid device JWT; rotated on re-enrollment
+  revokedAt       DateTime?
+  lastSeenAt      DateTime?
+  isDeleted       Boolean    @default(false)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  timeLogs TimeLog[]
+
+  @@index([companyId])
+  @@index([restaurantId])
+}
+
+model DeviceEnrollmentCode {
+  id           String    @id @default(uuid())
+  restaurantId String
+  companyId    String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  code         String     // 6-digit; uniqueness while unconsumed is enforced by a hand-added
+                            // partial index (see migration note below), not a plain @@unique —
+                            // a consumed/expired code's value must remain reusable, or the
+                            // restaurant's codespace would exhaust permanently over the product's life
+  expiresAt    DateTime   // createdAt + 10 minutes
+  consumedAt   DateTime?
+  createdAt    DateTime   @default(now())
+
+  @@index([companyId])
+}
+
+model Invite {
+  id             String    @id @default(uuid())
+  companyId      String
+  company        Company   @relation(fields: [companyId], references: [id])
+  restaurantId   String?   // null for a CompanyMembership(OWNER) invite; set for a RestaurantManager invite (§6.4)
+  invitedEmail   String
+  tokenHash      String    @unique // raw token only ever exists in the emailed link, never stored (§6.4)
+  role           InviteRole // explicit OWNER | MANAGER — resolves review finding: the original field reused CompanyMembershipRole and relied on "restaurantId is set" as an implicit signal for MANAGER, which meant the field's own value could contradict what it actually granted
+  invitedByUserId String
+  invitedBy      User      @relation("InviteSender", fields: [invitedByUserId], references: [id])
+  expiresAt      DateTime  // createdAt + 7 days
+  consumedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([companyId])
+  @@index([invitedEmail])
+}
+
+model AuditLog {
+  id           String    @id @default(uuid())
+  companyId    String?   // nullable for platform-level actions (FDD §4.2)
+  company      Company?  @relation(fields: [companyId], references: [id])
+  restaurantId String?   // denormalized when the audited entity belongs to one restaurant (resolves Manager-visibility gap flagged in review, §5)
+  actorUserId  String
+  actor        User      @relation("AuditActor", fields: [actorUserId], references: [id])
+  action       String    // e.g. "restaurant.created", "feature_flag.updated"
+  entityType   String
+  entityId     String
+  metadata     Json?
+  createdAt    DateTime  @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([entityType, entityId])
+  @@index([restaurantId, createdAt])
+}
+
+model Feature {
+  key            String   @id // e.g. "AI_SCHEDULING"
+  description    String
+  defaultEnabled Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  flags CompanyFeatureFlag[]
+}
+
+model CompanyFeatureFlag {
+  id             String   @id @default(uuid())
+  companyId      String
+  featureKey     String
+  company        Company  @relation(fields: [companyId], references: [id])
+  feature        Feature  @relation(fields: [featureKey], references: [key])
+  enabled        Boolean
+  updatedByUserId String
+  updatedBy      User     @relation("FlagUpdatedBy", fields: [updatedByUserId], references: [id])
+  updatedAt      DateTime @updatedAt
+
+  @@unique([companyId, featureKey])
+  @@index([companyId])
+}
+
+model PayrollAdjustmentPolicy {
+  id                             String            @id @default(uuid())
+  scope                          PolicyScope
+  companyId                      String
+  restaurantId                   String?           // required if scope=RESTAURANT, null if scope=COMPANY
+  company                        Company           @relation(fields: [companyId], references: [id])
+  restaurant                     Restaurant?        @relation(fields: [restaurantId], references: [id])
+  roundingIncrementMinutes       Int               @default(0) // 0 = no rounding
+  roundingDirection               RoundingDirection @default(NEAREST)
+  gracePeriodMinutes              Int               @default(0)
+  autoDeductBreakMinutes          Int               @default(0)
+  autoDeductBreakThresholdMinutes Int?              // null = auto-deduct never triggers
+  createdAt                      DateTime          @default(now())
+  updatedAt                      DateTime          @updatedAt
+
+  @@index([companyId])
+  @@index([restaurantId])
+  @@unique([companyId], name: "uniq_company_policy", map: "uniq_company_scope_policy") // one COMPANY-scope row per company; app enforces via scope check since Prisma can't partial-unique easily — see migration note below
+  @@unique([restaurantId], name: "uniq_restaurant_policy")
+}
+```
+
+**Migration note on the partial unique constraints above:** Prisma doesn't support a `WHERE ...` partial unique index directly from the schema DSL. The generated migration must be hand-edited to add partial unique indexes, in three places:
+
+```sql
+-- PayrollAdjustmentPolicy (§3): one COMPANY-scope row per company, one RESTAURANT-scope row per restaurant
+CREATE UNIQUE INDEX uniq_company_scope_policy ON "PayrollAdjustmentPolicy" ("companyId") WHERE scope = 'COMPANY';
+CREATE UNIQUE INDEX uniq_restaurant_scope_policy ON "PayrollAdjustmentPolicy" ("restaurantId") WHERE scope = 'RESTAURANT';
+
+-- DeviceEnrollmentCode (§3): a code value must be unique per restaurant only while unconsumed —
+-- a plain @@unique([restaurantId, code]) would permanently retire a value the first time it's used
+CREATE UNIQUE INDEX uniq_active_enrollment_code ON "DeviceEnrollmentCode" ("restaurantId", "code") WHERE "consumedAt" IS NULL;
+
+-- TimeLog (§3): at most one OPEN TimeLog per staff member, resolves a double-clock-in gap flagged
+-- in review — without this, two concurrent clock-in requests for the same staff could each create
+-- their own open TimeLog, silently double-paying that time once both later close
+CREATE UNIQUE INDEX uniq_one_open_timelog_per_staff ON "TimeLog" ("staffId") WHERE "clockOutAt" IS NULL;
+```
+These are the only three places in the schema where a raw SQL migration edit is required — flag all three in the PRs that introduce the `payroll-policies`, `devices`, and `timelogs` modules respectively, so reviewers don't regenerate over them. `StaffService.clockIn()` (§5) catches the resulting unique-violation on the third one and maps it to a typed `AlreadyClockedInException` → HTTP 409, rather than a raw DB error reaching the kiosk.
+
+## 4. Multi-Tenancy Enforcement (implements FDD §4.3)
+
+### 4.1 Prisma middleware (primary layer)
+
+```typescript
+// apps/api/src/common/tenant/tenant.middleware.ts
+const TENANT_SCOPED_MODELS = new Set([
+  'Restaurant', 'Staff', 'Shift', 'TimeLog', 'Device',
+  'DeviceEnrollmentCode', 'CompanyFeatureFlag', 'PayrollAdjustmentPolicy',
+  'RestaurantManager', 'Invite',
+]);
+
+export function tenantScopingMiddleware(getCompanyId: () => string | undefined) {
+  return async (params: Prisma.MiddlewareParams, next: (params: Prisma.MiddlewareParams) => Promise<any>) => {
+    if (!TENANT_SCOPED_MODELS.has(params.model ?? '')) return next(params);
+    const companyId = getCompanyId();
+    if (!companyId) throw new Error(`Tenant-scoped query on ${params.model} with no companyId in request context`);
+
+    if (['findUnique', 'findFirst', 'findMany', 'count', 'updateMany', 'deleteMany'].includes(params.action)) {
+      params.args.where = { ...params.args.where, companyId };
+    }
+    if (['create'].includes(params.action)) {
+      params.args.data = { ...params.args.data, companyId };
+    }
+    if (['update', 'delete'].includes(params.action)) {
+      // where must already scope by id; add companyId so a cross-tenant id can never match
+      params.args.where = { ...params.args.where, companyId };
+    }
+    return next(params);
+  };
+}
+```
+
+`getCompanyId()` reads from a request-scoped `AsyncLocalStorage` populated by `TenantGuard` (a Nest guard that runs before every controller method, resolving `companyId` from `req.user.companyId` for admin-app JWTs or `req.device.companyId` for kiosk device tokens). `platform-admin` module's repositories construct a **separate** `PrismaClient` instance without this middleware attached — this is the only place cross-tenant queries are legal, per FDD §8.1.
+
+**Fail-closed, not fail-open:** the middleware throws if `companyId` is missing rather than skipping the filter — a missing tenant context must never silently return unscoped data. `platform-admin`'s unscoped client is a distinct, explicitly-named instance (`platformPrisma`), never the default injected `PrismaService`, so there is no code path where "forgot to call `TenantGuard`" degrades into "leaked cross-tenant data."
+
+**Suspension check (resolves gap flagged in review):** `TenantGuard` also loads the resolved company's `status` (FDD §4.2, §3's `CompanyStatus`) and throws `CompanySuspendedException` → HTTP 403 if it's `SUSPENDED`, before the request reaches the Prisma tenant-scoping middleware or any handler — a `POST /platform/companies/:id/suspend` that only flips a field with nothing reading it would be suspend-in-name-only. This check runs for both admin-app JWTs and kiosk device tokens, since a suspended company's kiosks must stop punching too, not just its `web-admin` users. `PLATFORM_ADMIN`-scoped requests (via `platformPrisma`, which never goes through `TenantGuard`) are exempt by construction — a Platform Admin must be able to inspect and reinstate a suspended company.
+
+### 4.2 Row-Level Security (defense-in-depth layer)
+
+Applied via raw SQL in a migration, one policy per tenant table:
+
+```sql
+ALTER TABLE "Restaurant" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON "Restaurant"
+  USING ("companyId" = current_setting('app.current_company_id', true)::uuid);
+-- repeated for Staff, Shift, TimeLog, Device, DeviceEnrollmentCode,
+-- CompanyFeatureFlag, PayrollAdjustmentPolicy, RestaurantManager, Invite
+```
+
+`PrismaService` wraps every request in `$transaction` and runs `SET LOCAL app.current_company_id = $1` as the first statement, using the same `companyId` `TenantGuard` resolved. The app's database role used by `PrismaClient` must **not** be a superuser/`BYPASSRLS` role — RLS is a no-op for roles with that attribute, so verifying the connection role in CI is part of the `tenant-isolation.e2e-spec.ts` suite (FDD §4.3), not just the query-level assertions.
+
+## 5. API Surface
+
+REST, one controller per FDD §8.1 module. `@Roles(...)` values reference FDD §7.4's fixed set. Table lists the endpoints that aren't self-evident CRUD; standard CRUD (list/get/create/update/delete on Restaurant/Staff/Shift) follows `GET/POST /restaurants`, `GET/PATCH/DELETE /restaurants/:id` conventions and is omitted here for brevity.
+
+| Module | Method & Path | Guard | Notes |
+|---|---|---|---|
+| auth | `POST /auth/signup` | none | Creates `User` + `Company` + `CompanyMembership(OWNER)` in one transaction (FDD §7.1); emits `CompanyCreatedEvent` post-commit for `billing` to consume once it exists (§7.4) |
+| auth | `POST /auth/login` | none | Returns access JWT + sets refresh cookie |
+| auth | `POST /auth/refresh` | refresh cookie | Rotates refresh token; old token hash marked revoked |
+| auth | `POST /auth/verify-email` | none | Consumes emailed token, sets `emailVerifiedAt` |
+| auth | `POST /auth/forgot-password` / `POST /auth/reset-password` | none | Standard flow |
+| staff | `POST /staff/:id/clock-in`, `POST /staff/:id/clock-out`, `POST /staff/:id/break-start`, `POST /staff/:id/break-end` | Device token (kiosk) | Writes `TimeLog`; clock-out triggers §8.1 computation and §8.5's weekly-cap alert check; `clock-in` returns 409 (`AlreadyClockedInException`) if the staff member already has an open `TimeLog` (resolves double-clock-in gap flagged in review, §3's partial unique index) |
+| devices | `POST /devices/enrollment-codes` | `OWNER, MANAGER` | Generates 10-min single-use code (FDD §7.3 step 1) |
+| devices | `POST /devices/redeem` | none (device-secret in body) | The one unauthenticated write on `Device` (FDD §7.3 step 2); rate-limited (§12.3) |
+| devices | `POST /devices/:id/revoke` | `OWNER, MANAGER` | Sets `revokedAt`; device's next request with old token is rejected |
+| schedules-ai | `POST /restaurants/:id/schedules/ai-generate` | `OWNER, MANAGER` + `@RequiresFeature('AI_SCHEDULING')` | Enqueues BullMQ job, returns `jobId` immediately (FDD §8.5) |
+| schedules-ai | `POST /restaurants/:id/schedules/ai-generate/:jobId/publish` | `OWNER, MANAGER` | Converts a reviewed AI batch from draft to published `Shift` rows |
+| feature-flags | `GET /platform/companies/:id/feature-flags` | `PLATFORM_ADMIN` | Effective flags (catalog default + override) |
+| feature-flags | `PUT /platform/companies/:id/feature-flags/:key` | `PLATFORM_ADMIN` | Only write path for `CompanyFeatureFlag` (FDD §5) |
+| payroll-policies | `GET/PUT /companies/:id/payroll-policy` | `OWNER` | Company-scope policy |
+| payroll-policies | `GET/PUT /restaurants/:id/payroll-policy` | `OWNER, MANAGER` (own restaurant only) | Restaurant-scope override |
+| timelogs | `PATCH /timelogs/:id/correct` | `OWNER, MANAGER` (own restaurant only) | Manual correction (§8.3, resolves review finding #4); requires `reason` |
+| timelogs | `GET /timelogs/:id/history` | Same as read access to the `TimeLog` itself | `AuditLog` entries for that entity — company-visible, not platform-admin-only (§8.3) |
+| companies | `GET /companies/:id/audit-log` | `OWNER` (company-wide), `MANAGER` (own restaurant(s) only) | Resolves review finding #6, plus the Manager-visibility gap flagged in a later review pass — manually filters `AuditLog` by `companyId`, and additionally by `restaurantId IN (their RestaurantManager rows)` for a `MANAGER` caller; `AuditLog` isn't in `TENANT_SCOPED_MODELS` (§4.1) since it must also serve nullable-`companyId` platform-level rows, so both filters are explicit in the controller, not automatic |
+| companies | `POST /companies/:id/invites` | `OWNER` | Sends manager/co-owner invite email (§6.4, resolves review finding #8); rate-limited (§12) against mass-invite abuse |
+| companies | `POST /invites/:token/accept` | none (token is the credential) | Creates `User` if needed + `CompanyMembership`/`RestaurantManager` (§6.4) |
+| companies | `DELETE /companies/:id/members/:membershipId` | `OWNER` | Revokes a `CompanyMembership` (co-owner); resolves offboarding gap flagged in review, §6.5 |
+| restaurants | `DELETE /restaurants/:id/managers/:userId` | `OWNER`, `MANAGER` (own restaurant only) | Revokes a `RestaurantManager` row; resolves offboarding gap flagged in review, §6.5 |
+| platform-admin | `GET /platform/companies`, `POST /platform/companies/:id/suspend`, `POST /platform/companies/:id/reinstate` | `PLATFORM_ADMIN` | Cross-company; only module allowed to bypass tenant scoping (§4.1); `suspend`/`reinstate` toggle `Company.status` (§3, §4.1) — resolves the missing-reinstate/missing-field gap flagged in review, and matches the suspend/reinstate action `web-platform`'s `CompanyRow` already expected (`TDD/FRONTEND_TECHNICAL_DESIGN.md` §3.4) |
+| audit-log | `GET /platform/audit-log` | `PLATFORM_ADMIN` | Paginated, filterable by `companyId`/`entityType`; cross-company view, distinct from the company-scoped one above |
+
+All request/response DTOs live in `packages/types` and are re-exported through the OpenAPI-generated `packages/api-client` (FDD §9.1) — a controller method's parameter/return types must be the `packages/types` DTOs directly, not ad hoc inline types, so the generated client stays accurate. Request DTOs are `class-validator`-decorated; response DTOs are `class-transformer`-decorated; both carry `@nestjs/swagger`'s `@ApiProperty()` alongside — see §13 for the enforcement mechanism, which is what makes "the generated client stays accurate" true at runtime, not just at review time.
+
+## 6. Auth & Session Design (implements FDD §7.1–§7.4)
+
+**Access token (JWT, 15 min TTL) payload:**
+```json
+{ "sub": "<userId>", "companyId": "<companyId>", "role": "OWNER", "iat": ..., "exp": ... }
+```
+For `MANAGER`, `companyId` is still present (all their restaurants belong to one company) but authorization additionally checks `RestaurantManager` membership for the specific `:restaurantId` in the route — this check lives in `AuthorizationService`, not in the guard, per FDD §7.4.
+
+**Refresh token:** opaque random 256-bit value, httpOnly + `Secure` + `SameSite=Strict` cookie, 30-day TTL. Only the SHA-256 hash is stored (`RefreshToken.tokenHash`) — the raw value never touches the database. Rotation-on-use: every `/auth/refresh` call issues a new refresh token and revokes the old one; reuse of a revoked token revokes the entire token family for that user (session-hijack containment) and forces re-login.
+
+**Device token (kiosk, FDD §7.3):** long-lived JWT, `{ "deviceId": "...", "restaurantId": "...", "jti": "<currentTokenId>" }`, no expiry claim (kiosks are meant to stay enrolled indefinitely) — revocation is by `jti` lookup against `Device.currentTokenId`/`revokedAt`, not by JWT expiry. Every punch endpoint's guard verifies signature *and* does this DB lookup (FDD §7.3 step 4) — signature validity alone is not sufficient, since that's exactly the "client-computed hash nothing ever checks server-side" gap being closed.
+
+**Password hashing:** bcrypt, cost factor 12. **PIN hashing (`Staff.pinHash`):** bcrypt, cost factor 8 — deliberately lower than password hashing because kiosk clock-in is a high-frequency, latency-sensitive operation (target p95 < 150ms per FDD §11's implicit UX bar) and a 4-digit PIN's search space doesn't justify cost-12 latency; brute-forcing is separately mitigated by the per-restaurant PIN-attempt rate limit (§12.3).
+
+**Login/reset rate limiting (resolves gap flagged in review):** `POST /auth/login` and `POST /auth/forgot-password` are rate-limited per account (`throttle:login`, `throttle:password-reset`, §12), not just per-IP — given FDD §3's deliberate absence of MFA on Owner/Manager/Platform Admin accounts, which hold PII and payroll data, shipping cost-12 hashing with no attempt-rate mitigation at all would have left credential-stuffing and brute-force as an unmitigated path against exactly the accounts MFA would otherwise protect.
+
+### 6.4 Manager/co-owner invite flow (resolves review finding #8)
+
+`CompanyMembership` allowing multiple `OWNER`s and `RestaurantManager` existing as a join table both implied a way to grant that access to someone else; nothing in the API surface did until flagged in review. Only the **Company Owner** can send an invite (a Restaurant Manager cannot invite another Manager, even for their own restaurant — access-granting stays an Owner-level action, matching §7.4's fixed role set).
+
+**Flow:**
+1. `POST /companies/:id/invites` (`OWNER`) — body: `{ invitedEmail, role: 'OWNER' | 'MANAGER', restaurantId? }` (`restaurantId` required and only meaningful when `role='MANAGER'`). Creates an `Invite` row; only the SHA-256 hash of a random 256-bit token is stored (`Invite.tokenHash`), mirroring `RefreshToken`'s pattern (§6) — the raw token exists only in the emailed link. `expiresAt = now + 7 days`.
+2. Emailed link carries the raw token: `POST /invites/:token/accept`, no auth required to call it, since the token itself is the credential.
+   - If `invitedEmail` has no existing `User`: the accept request also carries a `password`, which creates the `User` (with `emailVerifiedAt` set immediately — receipt of the invite email is itself proof of ownership, so a separate verification step is redundant here) **and** the `CompanyMembership`/`RestaurantManager` row, in one transaction.
+   - If `invitedEmail` already has a `User`: the accept request needs no password — it just attaches the `CompanyMembership`/`RestaurantManager` row to the existing account. The invitee logs in separately if they aren't already.
+   - Either branch sets `Invite.consumedAt`; a second accept attempt on the same token fails (already consumed) rather than granting access twice.
+3. `RestaurantManager`/`CompanyMembership` creation via this flow writes an `AuditLog` row — both models are added to §13.3's audited-model list alongside `Invite` itself, since granting access to a company or restaurant is exactly the kind of change that belongs in the company-visible audit log (§5's `GET /companies/:id/audit-log`), not just something a Platform Admin can see.
+
+No rate limit on `/invites/:token/accept`: the token is a 256-bit random value (same entropy class as a refresh token), so brute-forcing it is not a practical attack — consistent with `RefreshToken` also having no dedicated rate-limit entry in §12. `POST /companies/:id/invites` (the *sending* side) does get one, though — flagged in review: nothing stopped an `OWNER` account (or a compromised one) from mass-sending invite emails. `throttle:invite:<companyId>` (§12) applies the same rigor already used for PIN attempts, enrollment redemption, and AI generation.
+
+### 6.5 Revoking membership/manager access (resolves offboarding gap flagged in review)
+
+§6.4 designed how to grant `CompanyMembership`/`RestaurantManager` access; nothing revoked it — a real gap, since "a manager leaves the business" is a day-one operational need, not a v2 feature.
+
+- `DELETE /companies/:id/members/:membershipId` (`OWNER`) revokes a co-owner's `CompanyMembership`. An `OWNER` cannot revoke their own last remaining membership if they're the sole owner — `CompanyService` checks `count(CompanyMembership WHERE companyId) > 1` first and throws `LastOwnerCannotBeRemovedException` (409) otherwise, since a company with zero owners is an orphaned tenant nothing else in this design accounts for.
+- `DELETE /restaurants/:id/managers/:userId` (`OWNER`, or `MANAGER` for their own restaurant) revokes a `RestaurantManager` row. A Manager can remove another Manager from a restaurant they both manage — this mirrors the existing `OWNER, MANAGER` guard already used on `POST /devices/enrollment-codes` and `PATCH /timelogs/:id/correct` (§5), not a new access-control shape.
+- Neither endpoint deletes the underlying `User` — only the join row granting access to this company/restaurant. Both are added to §13.3's audited-model list (`CompanyMembership`, `RestaurantManager` were already there for creation via §6.4; the same models now cover deletion too).
+- Revoking a `RestaurantManager` does **not** revoke any `Device` token or force-logout an active session for that user — their existing JWT (≤15 min TTL, §6) simply stops passing `AuthorizationService`'s `RestaurantManager` membership check on its next use, and their refresh token can be revoked separately if immediate session termination is required.
+
+### 6.6 Email delivery — the `notifications` module (resolves gap flagged in review)
+
+FDD §8.1 lists `notifications` as its own module but nothing elaborated it — email verification (`POST /auth/verify-email`), password reset (`POST /auth/forgot-password`/`reset-password`), and the invite email (§6.4) all depend on it existing before Phase 1 ships.
+
+- **Provider:** AWS SES — consistent with the rest of the platform being AWS-native (`INFRASTRUCTURE_FDD.md` §2–§5), and avoids a second vendor relationship for something ECS/RDS/ElastiCache already sit next to. `NotificationsService` wraps the SES SDK; no other module calls SES directly — the same one-seam discipline as `FeatureFlagService`/`PaymentProviderAdapter`.
+- **Templates (v1):** `email-verification`, `password-reset`, `invite` (§6.4) — versioned SES templates, rendered server-side with the minimum variables needed (a link + expiry), no user-supplied HTML.
+- **Bounce/complaint handling:** SES event notifications (bounce, complaint) publish to an SNS topic; a `notifications` BullMQ processor consumes them and records an `EmailSuppression` row keyed by email address. `NotificationsService.send()` checks this table first and no-ops (logging, not throwing) against a suppressed address — this is what stops SES silently re-attempting delivery to a dead address and damaging the sending domain's reputation, rather than each caller needing to know about suppression.
+- **Domain auth (SPF/DKIM/DMARC):** an `INFRASTRUCTURE_FDD.md`-side concern for the sending domain (see that document's §11 update) — called out here only so it isn't rediscovered mid-Phase-1 when the first verification email doesn't land.
+
+## 7. Feature Flags & Plan-Gated Limits (implements FDD §5; extends BILLING_FDD §8)
+
+*Revision note: the original version of this section resolved `isEnabled()` as `override?.enabled ?? feature.defaultEnabled`, never consulting the active `Plan`. That meant plan tier gated nothing — flagged in review and fixed below (§7.1–§7.4), along with the related gaps that a company's restaurant/staff limits (BILLING_FDD §3) had no enforcement path (§7.3), and that `POST /auth/signup` never created a `Subscription` (§7.4).*
+
+### 7.1 The cross-module boundary, and why a raw Prisma join is the wrong fix
+
+BILLING_FDD §8 requires the resolution order `CompanyFeatureFlag` override → active `Plan.featureKeys` → catalog default. `Plan`/`Subscription` are owned by the `billing` module (BILLING_FDD §9); `Feature`/`CompanyFeatureFlag` are owned by `feature-flags`. Two constraints shape the fix:
+
+1. `feature-flags` ships in core Phase 1; `billing` doesn't exist until Phase B0 (FDD §13, sequenced after core Phase 1). `feature-flags` must be buildable and testable before `billing` exists at all.
+2. Even once both exist, `feature-flags` querying `Subscription`/`Plan` tables directly would make it silently depend on `billing`'s schema without that dependency being visible anywhere — the same kind of implicit coupling that let the original override-only resolution ship unnoticed.
+
+**Fix:** `feature-flags` defines an interface it owns, not a query against tables it doesn't:
+
+```typescript
+// apps/api/src/feature-flags/plan-context.resolver.ts
+export interface PlanLimits {
+  maxRestaurants?: number;
+  maxStaffPerRestaurant?: number;
+}
+export interface PlanContext {
+  hasActivePlan: boolean; // false only pre-billing or if a company somehow resolves to no plan at all
+  featureKeys: string[];  // meaningful only when hasActivePlan is true — an active plan with [] genuinely grants nothing
+  limits: PlanLimits;
+}
+export interface PlanContextResolver {
+  getActivePlanContext(companyId: string): Promise<PlanContext>;
+}
+export const PLAN_CONTEXT_RESOLVER = Symbol('PLAN_CONTEXT_RESOLVER');
+
+// Registered by FeatureFlagsModule for core Phases 1–7, before billing exists:
+export class NoopPlanContextResolver implements PlanContextResolver {
+  async getActivePlanContext(): Promise<PlanContext> {
+    return { hasActivePlan: false, featureKeys: [], limits: {} }; // no plan at all — safe pre-billing default
+  }
+}
+```
+
+Once `billing` ships (Phase B0), it exports the real implementation under the same `PLAN_CONTEXT_RESOLVER` token; `AppModule` wires whichever provider is registered. `feature-flags` never imports `billing` — `billing` satisfies `feature-flags`'s interface, one direction only. This is also what makes limit enforcement (§7.3) and flag resolution (§7.2) share one source of truth instead of two independently-written lookups — two call sites computing "effective plan" two different ways is how the original bug happened.
+
+**`hasActivePlan` exists specifically to avoid re-introducing the same class of bug it just fixed:** an active `FREE` plan with `featureKeys: []` and "no plan resolved at all" both produce an empty array, but they mean opposite things — the former is a deliberate restriction, the latter is an absence of one. Collapsing them (i.e. branching only on `featureKeys.length > 0`) would make any `Feature.defaultEnabled = true` silently override the empty-but-real `FREE` plan's restriction the moment `billing` ships. `hasActivePlan` makes that branch explicit instead of inferred from array length.
+
+### 7.2 FeatureFlagService (corrected)
+
+```typescript
+// apps/api/src/feature-flags/feature-flag.service.ts
+@Injectable()
+export class FeatureFlagService {
+  constructor(
+    private prisma: PrismaService,
+    private redis: Redis,
+    @Inject(PLAN_CONTEXT_RESOLVER) private planContext: PlanContextResolver,
+  ) {}
+
+  async isEnabled(companyId: string, key: string): Promise<boolean> {
+    const cacheKey = `flags:${companyId}:${key}`;
+    const cached = await this.redis.get(cacheKey);
+    if (cached !== null) return cached === '1';
+
+    const [feature, override, plan] = await Promise.all([
+      this.prisma.feature.findUniqueOrThrow({ where: { key } }),
+      this.prisma.companyFeatureFlag.findUnique({ where: { companyId_featureKey: { companyId, featureKey: key } } }),
+      this.planContext.getActivePlanContext(companyId),
+    ]);
+    // Resolution order per BILLING_FDD §8: override wins outright; otherwise, IF there's an
+    // active plan, its featureKeys decide (even if that list is empty — that's a real
+    // restriction, not an absence of one, see the hasActivePlan note above §7.2); only fall
+    // back to the catalog default when there's no active plan context at all.
+    const enabled = override?.enabled
+      ?? (plan.hasActivePlan ? plan.featureKeys.includes(key) : feature.defaultEnabled);
+    await this.redis.set(cacheKey, enabled ? '1' : '0', 'EX', 300);
+    return enabled;
+  }
+
+  async setOverride(companyId: string, key: string, enabled: boolean, updatedByUserId: string) {
+    await this.prisma.companyFeatureFlag.upsert({
+      where: { companyId_featureKey: { companyId, featureKey: key } },
+      create: { companyId, featureKey: key, enabled, updatedByUserId },
+      update: { enabled, updatedByUserId },
+    });
+    await this.redis.del(`flags:${companyId}:${key}`); // invalidate — next read repopulates
+  }
+}
+```
+
+`@RequiresFeature('AI_SCHEDULING')` is unchanged (decorator + `FeatureFlagGuard` calling `isEnabled`). The 5-minute cache TTL reasoning is unchanged; `setOverride` and (once `billing` exists) a plan-change handler both explicitly `del` the key on write, so a deliberate change is visible within one round-trip rather than up to 5 minutes late.
+
+### 7.3 Plan-gated limits (resolves review finding #3)
+
+`RestaurantService.create()` and `StaffService.create()` each call the same `PlanContextResolver.getActivePlanContext(companyId)` before writing, count existing rows (`prisma.restaurant.count({ where: { companyId } })` / `prisma.staff.count({ where: { restaurantId } })`), and throw `PlanLimitExceededException` — mapped to **HTTP 402**, not 403, since this is a billing condition, not an authorization one — if the count is at or over `limits.maxRestaurants`/`limits.maxStaffPerRestaurant`. Pre-billing, `NoopPlanContextResolver` returns `limits: {}`, so every check is skipped (`undefined` limit = unlimited): no limits are enforced until `billing` actually defines them, which is correct — there's nothing to protect before there's a paid tier to protect it from.
+
+### 7.4 Signup → initial Subscription (resolves review finding #2)
+
+`POST /auth/signup` does **not** call into `billing` directly — `auth` has no dependency on `billing`, matching the one-directional rule in §7.1. `AuthService.signup()` instead emits a `CompanyCreatedEvent { companyId, ownerUserId, requestedPlanKey? }` (Nest `EventEmitter2`) after its transaction commits. Pre-billing (core Phases 1–7), this event has no listener — a harmless no-op, and new companies simply have no `Subscription` row, which `NoopPlanContextResolver` already treats as "no plan-driven features, no limits" — a consistent state, not a broken one. Once `billing` ships (Phase B0), it registers a listener that creates the initial `Subscription` (`status=TRIALING`, `planId` from `requestedPlanKey` or `FREE` if omitted, `trialEndsAt = now + plan.trialDays`) — this is the concrete mechanism behind BILLING_FDD §7's "Signup: Company created → Subscription created" line; it happens via this event, not inline in the signup transaction.
+
+## 8. Payroll Adjustment Engine (implements FDD §6)
+
+### 8.1 Automatic computation at clock-out
+
+Runs once, at clock-out, inside `TimeLogService.clockOut()`. Order of operations matters — grace period is evaluated before rounding, and auto-deduct is applied to the post-rounding total:
+
+```typescript
+// apps/api/src/timelogs/payroll-adjustment.calculator.ts
+interface AdjustmentInputs {
+  clockInAt: Date;
+  clockOutAt: Date;
+  breakStartAt: Date | null;
+  breakEndAt: Date | null;
+  policy: PayrollAdjustmentPolicy; // resolved via lookup order, §8.1 below
+}
+
+export function computePaidMinutes(input: AdjustmentInputs): { breakMinutes: number; paidMinutes: number } {
+  const rawWorkedMs = input.clockOutAt.getTime() - input.clockInAt.getTime();
+  let rawMinutes = Math.floor(rawWorkedMs / 60_000);
+
+  // 1. Grace period only affects NEAREST. UP always rounds up to the next increment and DOWN
+  //    always rounds down to the previous one — neither has an ambiguous boundary to bias, so
+  //    gracePeriodMinutes is unused for both. For NEAREST, gracePeriodMinutes widens the zone
+  //    that snaps to each boundary: a remainder within graceMinutes of the ceiling snaps UP, a
+  //    remainder within graceMinutes of the floor snaps DOWN, and anything left over falls back
+  //    to whichever boundary is numerically closer (the raw midpoint). Concretely: a clock-out
+  //    at minute 58 with a 15-min increment (floor=45, ceil=60) has remainder=13; with NEAREST
+  //    and a 5-min grace period, 13 >= (15-5)=10, so it snaps UP to 60 — grace pulled it to the
+  //    ceiling even though 13 is past the raw midpoint (7.5). With gracePeriodMinutes=0 (no
+  //    grace), the same input falls back to plain nearest: 13 > 7.5, so it's still 60 either way;
+  //    grace only changes the outcome when it moves a remainder across the midpoint into a
+  //    boundary's snap zone.
+  let adjustedMinutes = rawMinutes;
+  if (input.policy.roundingIncrementMinutes > 0) {
+    adjustedMinutes = applyRounding(
+      rawMinutes,
+      input.policy.roundingIncrementMinutes,
+      input.policy.roundingDirection,
+      input.policy.gracePeriodMinutes,
+    );
+  }
+
+  // 2. Explicit break minutes (staff pressed break-start/break-end) always count first.
+  let breakMinutes = 0;
+  if (input.breakStartAt && input.breakEndAt) {
+    breakMinutes = Math.floor((input.breakEndAt.getTime() - input.breakStartAt.getTime()) / 60_000);
+  }
+
+  // 3. Auto-deduct: only fires if no explicit break was taken AND the shift exceeds the threshold —
+  //    it is a fallback for staff who forgot to punch a break, never a stacking addition on top of
+  //    a real break.
+  if (
+    breakMinutes === 0 &&
+    input.policy.autoDeductBreakThresholdMinutes != null &&
+    adjustedMinutes > input.policy.autoDeductBreakThresholdMinutes
+  ) {
+    breakMinutes = input.policy.autoDeductBreakMinutes;
+  }
+
+  const paidMinutes = Math.max(0, adjustedMinutes - breakMinutes);
+  return { breakMinutes, paidMinutes };
+}
+
+function applyRounding(minutes: number, increment: number, direction: RoundingDirection, graceMinutes: number): number {
+  const remainder = minutes % increment;
+  if (remainder === 0) return minutes;
+  const floor = minutes - remainder;
+  const ceil = floor + increment;
+  switch (direction) {
+    case 'UP': return ceil;
+    case 'DOWN': return floor;
+    case 'NEAREST':
+    default:
+      // grace period biases toward the closer boundary by treating "within grace of ceil" as ceil
+      return remainder >= increment - graceMinutes ? ceil : (remainder <= graceMinutes ? floor : (remainder < increment / 2 ? floor : ceil));
+  }
+}
+```
+
+### 8.2 Policy resolution order
+
+```typescript
+async function resolvePolicy(restaurantId: string, companyId: string, prisma: PrismaService): Promise<PayrollAdjustmentPolicy | null> {
+  const restaurantPolicy = await prisma.payrollAdjustmentPolicy.findUnique({ where: { restaurantId } });
+  if (restaurantPolicy) return restaurantPolicy; // Restaurant overrides entirely, not merged (FDD §6)
+  const companyPolicy = await prisma.payrollAdjustmentPolicy.findUnique({ where: { companyId, scope: 'COMPANY' } });
+  return companyPolicy ?? null; // null → "no adjustment": paidMinutes = raw worked minutes, breakMinutes from explicit punches only
+}
+```
+
+The resolved policy (all fields, plus which scope/id produced it) is what gets stored verbatim in `TimeLog.adjustmentPolicySnapshot` — not a reference to the policy row, since the policy row is mutable and the snapshot must survive later edits (FDD §6's traceability requirement).
+
+### 8.3 Manual correction (resolves review finding #4)
+
+The legacy app's `TimeLogsEditor` — a manager fixing a missed clock-out or a wrong break punch — had no successor anywhere in this design until flagged in review. `clockInAt`/`clockOutAt`/`breakStartAt`/`breakEndAt` as originally recorded are **never overwritten silently**: `PATCH /timelogs/:id/correct` (role `OWNER`, or `MANAGER` for their own restaurant) takes corrected values plus a required `reason: string`, re-runs §8.1's `computePaidMinutes` against the corrected times, and writes the new `breakMinutes`/`paidMinutes`/`adjustmentPolicySnapshot` — but the pre-correction values are captured in the `AuditLog` row's `metadata` (`{ before: {...}, after: {...}, reason }`), not discarded. `TimeLog` is added to §13's audited-model list specifically for this. `GET /timelogs/:id/history` (any role that can already read the `TimeLog` itself) returns its `AuditLog` entries filtered by `entityType='TimeLog', entityId`, so a correction is visible to the same audience that can see the value it changed — the same "visible, not hidden" principle FDD §6 established for payroll policy, applied to corrections.
+
+### 8.4 Abandoned shift handling (resolves review finding #5)
+
+Nothing previously computed `paidMinutes` for a staff member who clocked in and never clocked out (forgot, phone died, walked out) — `TimeLog.clockOutAt` stayed `null` indefinitely, which both silently blocks any payroll report that assumes every clock-in eventually resolves, and hides a real operational problem from the manager who'd want to know. Two independent BullMQ repeatable jobs (queue `timelog-housekeeping`, alongside §11's draft-shift cleanup):
+
+- **Alert scan (every 5 min):** finds open `TimeLog`s (`clockOutAt IS NULL`) where either (a) a `Shift` row for that `staffId`/`restaurantId` whose `endTime` overlaps the clock-in has passed by more than 1 hour, or (b) there's no matching `Shift` at all and `clockInAt` is more than 12 hours in the past. Matching a `TimeLog` to a `Shift` is a best-effort lookup by `staffId` + `restaurantId` + time overlap — `TimeLog` has no FK to `Shift` today, so this is a first-pass heuristic, not a guaranteed match; confirm with product before Phase 5 ships. For each match not yet alerted (`abandonedAlertSentAt IS NULL`), emits `timelog.abandoned_alert` on the real-time gateway (§10) to `restaurant:<restaurantId>` and sets `abandonedAlertSentAt`, so it fires exactly once per `TimeLog`.
+- **Safety-net auto-close (hourly):** finds open `TimeLog`s where `clockInAt` is more than 16 hours in the past (a hard cap, independent of scheduling) and sets `clockOutAt = clockInAt + 16h`, runs §8.1's `computePaidMinutes` against that synthetic end time, and sets `autoClosedAt`. This bounds payroll exposure and unblocks reports — it is explicitly **not** a guess at the real value; a manager is expected to use §8.3's correction flow once they know the actual clock-out time, and `autoClosedAt` being non-null is exactly the signal (surfaced in `web-admin`'s time-log list) that a row still needs that correction.
+
+Both jobs write to `AuditLog` (`action: 'timelog.abandoned_alert'` / `'timelog.auto_closed'`) since `TimeLog` is already an audited model (§13.3) — an auto-close is exactly the kind of system-initiated change to a payroll-relevant value that must be as visible as a manual correction.
+
+### 8.5 Weekly hour cap enforcement (resolves gap flagged in review)
+
+FDD §4.2 defines `Staff.weeklyHourCap` but nothing previously computed against it. Consistent with §1's "one real value, never hidden" principle and §8.4's alert-not-block pattern for abandoned shifts, a cap breach is a **visibility signal, not a block on the clock**: real work is always recorded and paid per §8.1's normal computation — a hard block on clock-in would suppress the real record of hours actually worked, which is exactly the class of behavior FDD §1/§6 already rejected for a different mechanism.
+
+**Week boundary:** the restaurant-local week starts Monday 00:00 in `Restaurant.timezone` (already on the `Restaurant` model, §3) — the common labor-week convention, fixed explicitly here since nothing else in the FDD/TDD defined it and both this check and any future overtime work depend on a stable definition.
+
+```typescript
+// apps/api/src/timelogs/weekly-hour-cap.service.ts
+@Injectable()
+export class WeeklyHourCapService {
+  constructor(private prisma: PrismaService) {}
+
+  // Sums paidMinutes across closed TimeLogs for this staff member within the current
+  // restaurant-local week (Monday 00:00 → now); excludes the TimeLog currently being closed.
+  async getWeekToDatePaidMinutes(staffId: string, restaurantTimezone: string, excludeTimeLogId: string): Promise<number> {
+    const weekStart = startOfWeekInTimezone(new Date(), restaurantTimezone); // Monday 00:00, restaurant-local
+    const rows = await this.prisma.timeLog.aggregate({
+      where: { staffId, clockInAt: { gte: weekStart }, id: { not: excludeTimeLogId }, isDeleted: false },
+      _sum: { paidMinutes: true },
+    });
+    return rows._sum.paidMinutes ?? 0;
+  }
+}
+```
+
+**At clock-out** (`TimeLogService.clockOut()`, same transaction as §8.1's computation): if `Staff.weeklyHourCap` is set and `weekToDateMinutes + thisShiftsPaidMinutes` meets or exceeds the cap, emit `timelog.weekly_cap_alert` on the real-time gateway (§10) to `restaurant:<restaurantId>` and write an `AuditLog` row (`action: 'timelog.weekly_cap_alert'`) — same "fires visibly, never silently" treatment as §8.4's abandoned-shift alert, and no separate re-fire guard is needed since clock-out (unlike the abandoned-shift scan) only ever runs once per `TimeLog`.
+
+**In `schedules-ai` (FDD §8.5, TDD §11):** the AI schedule processor reads `Staff.weeklyHourCap` directly (no need to pass it through `AiScheduleJobData`, since the processor already loads each `Staff` row) and passes it to Gemini as a soft constraint alongside `constraints.targetHoursPerStaff` — the model is asked not to schedule a staff member past their cap, but since a manager reviews every batch before publish (§11), this is advisory to the generator, not a second hard-block mechanism to maintain against manual scheduling.
+
+## 9. Device Trust & Kiosk Flow (implements FDD §7.3)
+
+```
+Manager (web-admin)                Kiosk (web-kiosk)              API
+      │  POST /devices/enrollment-codes    │                       │
+      │──────────────────────────────────────────────────────────▶│
+      │◀───────────────────────────────── { code: "483920" } ──────│
+      │  (display code on manager's screen for staff to type)      │
+      │                                     │                       │
+      │                                     │  POST /devices/redeem │
+      │                                     │  { code: "483920" }   │
+      │                                     │──────────────────────▶│
+      │                                     │   validates code unconsumed & unexpired
+      │                                     │   creates Device row, mints device JWT
+      │                                     │◀── { deviceToken } ───│
+      │                                     │  stores in localStorage
+      │                                     │                       │
+      │                                     │  POST /staff/:id/clock-in
+      │                                     │  Authorization: Bearer <deviceToken>
+      │                                     │──────────────────────▶│
+      │                                     │   verify signature + Device.currentTokenId match + !revokedAt
+      │                                     │◀── 201 TimeLog created │
+```
+
+`DeviceEnrollmentCode` consumption and `Device` creation happen in one Prisma transaction — a code can be redeemed by exactly one concurrent request (`consumedAt` set with an optimistic check: `UPDATE ... WHERE consumedAt IS NULL`, zero rows affected → 409 to the second concurrent redeemer). Re-enrollment (replacing a lost/reset kiosk) issues a new `currentTokenId` and invalidates the old one atomically — there is deliberately no way for two live tokens to be valid for one `Device` row at once.
+
+## 10. Real-Time Gateway Design (implements FDD §8.4)
+
+One `WebSocketGateway` namespace (`/realtime`), rooms named `restaurant:<restaurantId>`. Clients join on connect using their JWT/device-token's `restaurantId` claim (admin users with multi-restaurant access join one room per restaurant they're currently viewing, tracked client-side).
+
+| Event | Emitted when | Payload |
+|---|---|---|
+| `staff.updated` | Staff CRUD in that restaurant | `{ staffId, restaurantId }` (client refetches — thin payload, not the full entity, to avoid the event itself leaking data past a stale authz check) |
+| `shift.published` | AI-generated batch published, or manual shift created/edited | `{ restaurantId, shiftIds: string[] }` |
+| `timelog.updated` | Clock-in/out/break event | `{ restaurantId, staffId, timeLogId }` |
+| `timelog.abandoned_alert` | §8.4 alert scan flags an open `TimeLog` past threshold | `{ restaurantId, staffId, timeLogId }` |
+| `timelog.weekly_cap_alert` | §8.5 clock-out pushes a staff member's week-to-date paid minutes to/past `weeklyHourCap` | `{ restaurantId, staffId, timeLogId }` |
+| `device.revoked` | Device revoked | `{ restaurantId, deviceId }` — kiosk listens for its own `deviceId` to force a re-enrollment prompt |
+| `schedule.ai_job.completed` | BullMQ job for that restaurant finishes | `{ restaurantId, jobId, shiftCount }` |
+
+Server publishes via Redis pub/sub (Socket.io Redis adapter, FDD §8.3.1) so any Nest instance can emit regardless of which instance holds the originating WebSocket connection. Payloads are intentionally thin IDs, not full entities — the client re-fetches via REST, which re-runs tenant scoping and RBAC on that fetch; the WebSocket layer is a "something changed, go check" signal, never a data-bearing channel that could bypass the guards described in §4–§6.
+
+## 11. AI Schedule Generation Pipeline (implements FDD §8.5)
+
+```typescript
+// Job contract — apps/api/src/schedules-ai/ai-schedule.processor.ts
+interface AiScheduleJobData {
+  restaurantId: string;
+  companyId: string;
+  requestedByUserId: string;
+  weekStartDate: string; // ISO date, restaurant-local
+  constraints: { staffIds: string[]; targetHoursPerStaff?: Record<string, number> };
+}
+```
+
+Flow: `POST /restaurants/:id/schedules/ai-generate` validates `@RequiresFeature('AI_SCHEDULING')`, enqueues `AiScheduleJobData` via BullMQ, returns `{ jobId }` immediately (HTTP request never blocks on the Gemini call). The processor calls Gemini, parses the response into a batch of draft `Shift` rows with `source: AI_GENERATED` and a `draftBatchId` (not yet visible to staff/kiosk views — draft shifts are excluded from all staff-facing queries by a `WHERE draftBatchId IS NULL OR publishedAt IS NOT NULL` filter), then emits `schedule.ai_job.completed` over the gateway. A manager calls `POST .../publish` to set `publishedAt`, at which point the shifts become visible everywhere and a `shift.published` event fires. If Gemini errors or times out, the job fails and BullMQ's retry policy (3 attempts, exponential backoff) applies — a failure never partially writes shifts; the batch insert is one transaction.
+
+**Cost/abuse control (resolves review finding #7):** each Gemini call has a real cost, and nothing previously stopped a company from calling `ai-generate` in a loop or letting draft batches accumulate forever. Two additions: a flat, plan-independent Redis rate limit per company (`throttle:ai-generate:<companyId>`, §12) as a safety net regardless of tier — plan-differentiated quotas are a natural extension once `billing` exists and real usage data does, not designed now (BILLING_FDD §14); and a daily BullMQ repeatable job that soft-deletes (`isDeleted=true`) any `Shift` row with `source=AI_GENERATED AND publishedAt IS NULL AND createdAt < now() - interval '7 days'` — an unpublished draft batch a manager never reviewed doesn't get to live forever.
+
+## 12. Redis Key Namespace & TTLs
+
+| Use (FDD §8.3 #) | Key pattern | TTL | Notes |
+|---|---|---|---|
+| 1. Socket.io adapter | `socket.io#/realtime#...` (library-managed) | n/a | Managed by `@socket.io/redis-adapter` |
+| 2. BullMQ | `bull:ai-schedule:*` | n/a | Managed by BullMQ |
+| 2. BullMQ | `bull:timelog-housekeeping:*` | n/a | Managed by BullMQ — abandoned-shift alert scan + safety-net auto-close (§8.4), unpublished AI draft-batch cleanup (§11) |
+| 3. Rate limiting | `throttle:pin:<restaurantId>:<staffId>`, `throttle:enroll:<restaurantId>` | rolling window (60s) | `nestjs-throttler` Redis storage |
+| 3. Rate limiting | `throttle:ai-generate:<companyId>` | rolling window (24h) | Flat safety-net limit, plan-independent (§11, resolves review finding #7) |
+| 3. Rate limiting | `throttle:invite:<companyId>` | rolling window (1h) | Caps `POST /companies/:id/invites` against mass-invite abuse (§6.4) |
+| 3. Rate limiting | `throttle:login:<email>` | rolling window (15 min) | Caps failed `POST /auth/login` attempts per account — resolves gap flagged in review: no mitigation existed against credential-stuffing/brute-force on Owner/Manager accounts, which carry no MFA (FDD §3) |
+| 3. Rate limiting | `throttle:password-reset:<email>` | rolling window (1h) | Caps `POST /auth/forgot-password` request spam per account, same reasoning as `throttle:invite` |
+| 4. Caching — flags | `flags:<companyId>:<key>` | 300s | §7 |
+| 4. Caching — refresh revocation | `refresh:revoked:<tokenHash>` | matches token's remaining TTL | O(1) revocation check instead of a DB round trip per refresh |
+| 4. Caching — payroll policy | `policy:restaurant:<id>` / `policy:company:<id>` | 300s, invalidated on write | Read on every clock-out; write is rare (manager settings screen) |
+
+## 13. DTO, Validation & Serialization Conventions
+
+### 13.1 Request DTOs — `class-validator` + `class-transformer`
+
+Every request DTO (`Create*Dto`, `Update*Dto`, query DTOs) lives in `packages/types`, decorated with `class-validator`. Global pipe:
+
+```typescript
+app.useGlobalPipes(new ValidationPipe({
+  whitelist: true,            // strip properties with no decorator
+  forbidNonWhitelisted: true, // ...and reject the request instead of silently dropping them
+  transform: true,            // class-transformer coerces query/path strings into declared types first
+}));
+```
+
+`forbidNonWhitelisted: true` matters specifically here: a client sending `companyId` in a request body must be **rejected**, not silently ignored — silently dropping it would make "the tenant is always resolved server-side from the JWT, never from client input" (§4) a convention instead of an enforced invariant.
+
+### 13.2 Response DTOs — `class-transformer`, default-deny
+
+Every response DTO (`*ResponseDto`) also lives in `packages/types`, decorated with `class-transformer` only (`@Expose`/`@Exclude`) — never `class-validator`, since the server produces these values, it doesn't validate them. Default-deny: `@Exclude()` at the class level, `@Expose()` per field that's safe to return. Anything not explicitly `@Expose()`d is dropped — a new column added to a Prisma model can't leak through a response DTO by accident; it has to be opted in.
+
+```typescript
+// packages/types/src/staff/staff-response.dto.ts
+@Exclude()
+export class StaffResponseDto {
+  @Expose() @ApiProperty() id: string;
+  @Expose() @ApiProperty() restaurantId: string;
+  @Expose() @ApiProperty() name: string;
+  @Expose() @ApiProperty({ nullable: true }) weeklyHourCap: number | null;
+  @Expose() @ApiProperty() createdAt: Date;
+  @Expose() @ApiProperty() updatedAt: Date;
+  // pinHash has no @Expose() — excluded by default, cannot leak even if a
+  // service accidentally passes the raw Prisma entity into plainToInstance()
+}
+
+// nested/relation fields need @Type() or class-transformer won't know their shape:
+@Exclude()
+export class RestaurantResponseDto {
+  @Expose() @ApiProperty() id: string;
+  @Expose() @ApiProperty() name: string;
+  @Expose() @Type(() => StaffResponseDto) @ApiProperty({ type: [StaffResponseDto] }) staff?: StaffResponseDto[];
+}
+```
+
+**Enforcement, not just convention:** a global `ClassSerializerInterceptor` (registered once via `APP_INTERCEPTOR` in `AppModule`, not opt-in per controller) runs on every response and calls `plainToInstance(Dto, data, { excludeExtraneousValues: true })`. `excludeExtraneousValues: true` is the setting that makes `@Exclude()`-by-default actually strip fields rather than pass them through — without it, `@Exclude`/`@Expose` are no-ops. A controller's return-type annotation (`Promise<StaffResponseDto>`) tells a reviewer what's meant to leave the process; the interceptor is what actually strips a raw Prisma entity's `pinHash` at runtime even if a service handed it one directly. This is the concrete mechanism behind every "never touches the response" claim elsewhere in this document — `User.passwordHash`, `Staff.pinHash`, `Device.secretHash`, `RefreshToken.tokenHash`.
+
+Same DTO classes also carry `@nestjs/swagger`'s `@ApiProperty()` — three decorator sets (`class-validator` and/or `class-transformer`, plus `@ApiProperty`) on one class is the standard NestJS pattern. This is what `packages/api-client`'s OpenAPI generation reads, so the generated client's types match the runtime-enforced shape exactly rather than a hand-maintained parallel type that can drift.
+
+### 13.3 Error Handling
+
+- Domain errors (policy not found, code expired, device revoked) throw typed exceptions (`CodeExpiredException`, `DeviceRevokedException`) caught by a global `HttpExceptionFilter` that maps them to stable HTTP status + error-code payloads (`{ statusCode, errorCode, message }`) — `errorCode` is the stable contract `packages/api-client` and the frontends switch on, not the human-readable `message`.
+- Every write to `Company`, `Restaurant`, `Staff`, `Shift`, `CompanyFeatureFlag`, `Device`, `PayrollAdjustmentPolicy`, `TimeLog` (added per §8.3, review finding #4), and `CompanyMembership`/`RestaurantManager`/`Invite` (added per §6.4, review finding #8 — granting access to a company or restaurant is an audited event) goes through a shared `AuditLogInterceptor` that writes an `AuditLog` row post-commit — this is enforced structurally (the interceptor is registered on the relevant controllers, not opt-in per method) so no new mutating endpoint on these models can be added without also being audited. `Staff` and `Shift` are included on the same basis as every other tenant-owned CRUD entity here — adding/removing a staff member or editing a published schedule is exactly the kind of change the company-visible audit log (§5) and Platform Admin audit viewer (FDD §9.1) are meant to surface; there's no principled reason the model list should stop short of them. For `TimeLog` specifically, the interceptor captures the full pre-write row (not just the diffed fields) into `metadata.before`, since a correction (§8.3) needs the original punch times recoverable, not just "something changed." The interceptor also populates `AuditLog.restaurantId` whenever the audited entity carries one (all of the above except `Company`/`CompanyFeatureFlag`, which are company-level) — this is what makes the Manager-scoped filter on `GET /companies/:id/audit-log` (§5) possible without a join back to each entity type at read time.
+- The exception filter logs the full error (stack + context) via the structured logger (§14) before mapping it to the client-facing envelope above — the stack trace reaches CloudWatch Logs, never the HTTP response.
+
+## 14. Logging & Observability
+
+*Revision note: this section previously specced Pino shipping to Grafana Loki via a Promtail/Vector sidecar or Kubernetes daemonset. That contradicted `INFRASTRUCTURE_FDD.md` §8, which specs CloudWatch Logs and never provisions or costs a Loki stack — and "daemonset" is a Kubernetes concept that doesn't map to ECS Fargate (`INFRASTRUCTURE_FDD.md` §2), which has no nodes to run one on. Flagged in review; rewritten below to target CloudWatch, which `INFRASTRUCTURE_FDD.md` already provisions and costs.*
+
+**Library:** [`nestjs-pino`](https://github.com/iamolegga/nestjs-pino) (wraps [Pino](https://getpino.io/)) replaces Nest's default console logger app-wide, in `apps/api` only — the three frontends are out of scope for this backend-logging design. Pino is chosen over Winston for this stack specifically because it's the lowest-overhead structured (JSON) logger available for Node, which matters on the hot path (every punch/clock-in request is logged) — not a stylistic preference. This choice is independent of the backend below: Pino just writes structured JSON to stdout; nothing about it assumes Loki or CloudWatch.
+
+### 14.1 Setup
+
+```typescript
+// apps/api/src/main.ts
+const app = await NestFactory.create(AppModule, { bufferLogs: true });
+app.useLogger(app.get(Logger)); // nestjs-pino's Logger — replaces Nest's default from this point on
+```
+
+```typescript
+// apps/api/src/common/logging/logger.module.ts
+LoggerModule.forRootAsync({
+  useFactory: (config: ConfigService) => ({
+    pinoHttp: {
+      level: config.get('LOG_LEVEL', 'info'),
+      base: { service: 'api', env: config.get('NODE_ENV'), version: config.get('APP_VERSION') },
+      redact: {
+        paths: [
+          'req.headers.authorization',
+          'req.headers.cookie',
+          'req.body.password',
+          'req.body.pin',
+          '*.passwordHash', '*.pinHash', '*.secretHash', '*.tokenHash',
+        ],
+        censor: '[redacted]',
+      },
+      genReqId: (req) => req.headers['x-request-id'] ?? randomUUID(),
+      transport: config.get('NODE_ENV') === 'development' ? { target: 'pino-pretty' } : undefined,
+    },
+  }),
+  inject: [ConfigService],
+})
+```
+
+Production emits raw JSON lines to stdout (no `pino-pretty` transport — that's dev-only, since pretty-printing costs throughput and containers don't need human formatting). This is the entire integration point with the log backend, and it requires **zero extra infrastructure**: the ECS Fargate task definition's `awslogs` log driver (`INFRASTRUCTURE_FDD.md` §2/§6) captures container stdout directly and ships it to **CloudWatch Logs** — no sidecar, no daemonset, nothing new to provision, run, or pay for beyond what's already in the infra plan. The app never talks to CloudWatch directly, holds no AWS credentials for logging, and has no CloudWatch-specific code — the log driver is a task-definition setting, not application code. Querying/alerting happens via **CloudWatch Logs Insights** (its query language, not LogQL) and **CloudWatch Alarms** against Insights queries.
+
+### 14.2 Field contract
+
+Because Logs Insights queries and Alarms match on exact field names, these names are a **stable contract**, not incidental — renaming one silently breaks every saved query/alarm built against it:
+
+| Field | Meaning |
+|---|---|
+| `level`, `time`, `msg` | Pino defaults |
+| `context` | Nest module/class emitting the log (nestjs-pino sets this automatically per injected logger) |
+| `requestId` | Propagated from `x-request-id` or generated per request (`genReqId` above) |
+| `companyId`, `restaurantId` | Attached once `TenantGuard` resolves them (§4.1) — via a request-scoped logger binding, not passed manually at every call site |
+| `userId` / `deviceId` | Whichever principal type made the request (§6) |
+| `statusCode`, `responseTimeMs` | From `pinoHttp`'s automatic request/response log |
+| `err` | Full error object (message, stack, code) — only present on error-level logs |
+
+### 14.3 Scope: distinct from `AuditLog`
+
+This logger and the `AuditLog` Postgres table (§13.3) are both "logs" in casual speech but serve different audiences and retention — don't conflate them when extending either:
+
+| | Pino → CloudWatch Logs | `AuditLog` table |
+|---|---|---|
+| Audience | Platform engineering/ops | Platform Admin console (FDD §9.1), and implicitly the company itself |
+| Content | Operational: errors, latency, request traces | Compliance: who changed what tenant-scoped entity, when |
+| Retention | Short (CloudWatch log-group retention policy, e.g. 30 days) | Permanent, queryable per-company |
+| Cross-tenant visibility | Yes, to ops, since it's not exposed to customers | No — scoped like any other tenant data (§4) when ever exposed to a company |
+
+### 14.4 Deferred (not built now)
+
+Metrics beyond CloudWatch's own ECS/RDS/ElastiCache service metrics (`INFRASTRUCTURE_FDD.md` §8), and distributed tracing (e.g. AWS X-Ray or an OpenTelemetry-compatible APM), are natural next steps on the same AWS-native stack, but nothing beyond structured logging is being built until a concrete need for one of those is raised — matches `INFRASTRUCTURE_FDD.md` §8's own "explicitly deferred" framing for tracing/APM; noted here only so the seam isn't rediscovered from scratch later.
+
+## 15. Testing Plan (elaborates FDD §11)
+
+- `tenant-isolation.e2e-spec.ts`: for every tenant-scoped model, assert Company A's JWT against Company B's resource id returns 404 (not 403 — existence itself isn't disclosed), for read, update, and delete.
+- `feature-flags.e2e-spec.ts`: `@RequiresFeature`-gated endpoint returns 403 for a company with the flag off; asserts no route exists under `apps/web-admin`'s controller set that can write `CompanyFeatureFlag` (grep-based structural test, not just a runtime probe). Includes the regression case for the `hasActivePlan` fix (§7.1/§7.2): a test-double resolver returning `{ hasActivePlan: true, featureKeys: [] }` (an active FREE plan granting nothing) must NOT enable a feature whose `Feature.defaultEnabled = true` — distinct from the `NoopPlanContextResolver` case (`hasActivePlan: false`), which correctly falls through to the catalog default.
+- `payroll-adjustment.calculator.spec.ts` (unit, not e2e): table-driven tests over `computePaidMinutes` covering each `RoundingDirection`, grace-period boundary cases, auto-deduct threshold edge (`workedMinutes === threshold` exactly), and the "no policy" null case.
+- `device-trust.e2e-spec.ts`: concurrent redemption of one code resolves exactly one 201 and one 409; a revoked device's token is rejected on the next punch attempt within the same test (no propagation delay tolerated).
+- `plan-gated-limits.e2e-spec.ts` (resolves review finding #3): restaurant/staff creation returns 402 once a test-double `PlanContextResolver` reports the count at capacity; asserts the check is skipped entirely (unlimited) when `NoopPlanContextResolver` is the active provider — this is what pins down "no limits pre-billing" as a tested behavior, not just a comment.
+- `timelog-correction.e2e-spec.ts` (resolves review finding #4): a correction recomputes `paidMinutes`/`breakMinutes` per §8.1's formula from the corrected times; the pre-correction values remain readable via `GET /timelogs/:id/history`; a `MANAGER` from a different restaurant is rejected with 404, not 403 (§4.3's disclosure rule applies here too).
+- `ai-schedule-abuse.e2e-spec.ts` (resolves review finding #7): a request past the `throttle:ai-generate:<companyId>` threshold (§12) is rejected; the daily cleanup job soft-deletes a seeded unpublished draft batch older than 7 days and leaves a published one untouched.
+- `abandoned-shift.e2e-spec.ts` (resolves review finding #5): a seeded open `TimeLog` past the alert threshold fires `timelog.abandoned_alert` exactly once even across multiple scan runs (`abandonedAlertSentAt` guards re-firing); one past the 16-hour hard cap gets `clockOutAt`/`paidMinutes`/`autoClosedAt` set by the safety-net job and is visible via `GET /timelogs/:id/history`.
+- `invite-flow.e2e-spec.ts` (resolves review finding #8): accepting a valid token for an email with no existing `User` creates the account + role row in one transaction; accepting for an existing `User` attaches the role without a password; a second accept on the same (now-consumed) token is rejected; a `MANAGER` attempting `POST /companies/:id/invites` is rejected (Owner-only); a request past `throttle:invite:<companyId>` (§12) is rejected.
+- `company-audit-log.e2e-spec.ts` (resolves the Manager-visibility gap): an `OWNER` sees audit entries across all their restaurants; a `MANAGER` sees only entries where `restaurantId` matches a restaurant they manage, even when querying the same `GET /companies/:id/audit-log` endpoint with no additional params.
+- `payroll-report.e2e-spec.ts` (§18): the JSON report's per-staff `paidMinutes`/`breakMinutes` totals for a date range equal the sum of the underlying `TimeLog` rows exactly (no independent recomputation); the CSV export endpoint returns byte-identical row data to the JSON report for the same query, differing only in encoding; a `MANAGER` gets data scoped to their own restaurant(s) only, matching the audit-log endpoint's scoping rule (§5).
+- `company-suspension.e2e-spec.ts` (resolves gap flagged in review): suspending a company (`status=SUSPENDED`) rejects that company's `OWNER`/`MANAGER` login and kiosk punch requests with 403 via `TenantGuard` (§4.1); reinstating (`status=ACTIVE`) immediately restores both, in the same test run (no propagation delay tolerated); a `PLATFORM_ADMIN` request against a suspended company is never blocked.
+- `double-clockin.e2e-spec.ts` (resolves gap flagged in review): two concurrent `POST /staff/:id/clock-in` requests for the same staff member resolve exactly one 201 and one 409 (`AlreadyClockedInException`), asserting §3's partial unique index, not just application-level sequencing.
+- `weekly-hour-cap.e2e-spec.ts` (resolves gap flagged in review): a clock-out that pushes a staff member's week-to-date paid minutes to/past `weeklyHourCap` fires `timelog.weekly_cap_alert` exactly once and writes an `AuditLog` row, without altering `paidMinutes` on any `TimeLog` (§8.5's "alert, never block" behavior); a staff member with no `weeklyHourCap` set never fires it regardless of hours worked.
+- `membership-revocation.e2e-spec.ts` (resolves offboarding gap flagged in review, §6.5): a revoked `RestaurantManager`'s existing JWT can no longer pass `AuthorizationService`'s restaurant-membership check on its next request; a sole `OWNER`'s own `CompanyMembership` cannot be revoked (409, `LastOwnerCannotBeRemovedException`); both revocation endpoints write an `AuditLog` row.
+
+## 16. Deployment Topology (elaborates FDD §10)
+
+`docker-compose.yml` services: `postgres`, `redis`, `adminer`, plus (dev-only) `api` running both HTTP and the BullMQ worker in-process via `nest start`. Production split — separating the BullMQ worker into its own container so a slow Gemini call can't starve HTTP request-handling capacity — is not yet decided in either FDD; flagged here as the concrete reason that split matters, and tracked as an open item in `INFRASTRUCTURE_FDD.md` §12 now that the hosting target (ECS Fargate) is picked.
+
+## 17. Open Technical Questions
+
+- **Rounding/grace interaction**: §8's `applyRounding` NEAREST-with-grace formula is a first-pass interpretation of FDD §6's fields, now internally consistent with its own worked example (fixed in review — grace only affects NEAREST, not UP/DOWN), but it still hasn't been validated against a real payroll-policy example from a customer. Confirm with product before this ships past Phase 5.
+- **PIN uniqueness scope** (`@@unique([restaurantId, pinHash])`): hashes are salted per-bcrypt-call, so this unique constraint as written cannot actually prevent two staff sharing a PIN within a restaurant — enforcing that requires a separate deterministic lookup (e.g. a second unmapped/HMAC column) or accepting PIN collisions are possible and rely on `staffId` disambiguation at the kiosk instead. Needs a decision before Phase 2.
+- **`AsyncLocalStorage` vs. Nest's `REQUEST`-scoped providers** for `TenantGuard` context propagation (§4.1): both work; `AsyncLocalStorage` avoids the performance cost of request-scoped DI resolution on every provider in the graph, but needs care that it's set before Prisma middleware runs on any nested/parallel query. Prototype both in Phase 0.
+
+## 18. Reporting & CSV Export (implements FDD Phase 6)
+
+*Added in review — FDD §13 lists Phase 6 as "Reporting & dashboards (payroll views, CSV export)," and the FDD's own Out-of-Scope §3 already treats it as a settled deliverable ("after a payroll period has already been reported via CSV export (Phase 6)"), but nothing below §5's API surface previously designed it.*
+
+### 18.1 Module
+
+New `reporting` module in `apps/api`, `ReportingService` reading through the same tenant-scoped Prisma client as every other module — no special-casing. It only ever reads `TimeLog`/`Staff`/`Restaurant`; it computes nothing new — every number it returns is `paidMinutes`/`breakMinutes` as already computed once at clock-out (FDD §6, §8.1), aggregated, never recalculated. This is the same "one real value per record" principle applied to reporting: a report is a view over the existing truth, not a second computation path that could drift from it.
+
+### 18.2 API Surface (extends §5's table)
+
+| Module | Method & Path | Guard | Notes |
+|---|---|---|---|
+| reporting | `GET /restaurants/:id/reports/payroll?startDate&endDate` | `OWNER, MANAGER` (own restaurant only) | JSON: one row per `Staff`, `{ staffId, staffName, totalPaidMinutes, totalBreakMinutes, timeLogCount }`, summed over `TimeLog` rows with `clockInAt` in range |
+| reporting | `GET /restaurants/:id/reports/payroll/export.csv?startDate&endDate` | Same as above | Streams the identical row set as CSV (`Content-Type: text/csv`, `Content-Disposition: attachment`) — one query, two renderers, so JSON and CSV can never disagree |
+| reporting | `GET /companies/:id/reports/dashboard` | `OWNER` (company-wide), `MANAGER` (own restaurant(s) only, same scoping rule as `GET /companies/:id/audit-log`, §5) | Summary counters backing `StatTile`s: open shift count, open (unclosed) `TimeLog` count, `autoClosedAt`-pending correction count (TDD §8.4), active staff count — each a cheap `count()`/`groupBy`, not a payroll computation |
+
+Both report endpoints accept a date range capped at 1 year (`BadRequestException` beyond that) — this is a query-cost guard, not a product limit; nothing about the FDD implies unbounded ranges need to be fast.
+
+### 18.3 CSV generation
+
+Rows are streamed via Nest's `StreamableFile` over a Node `Readable` built from a cursor-based Prisma query (`cursor`/`take`, not `findMany` with no limit) — a company with a large staff roster and a wide date range must not require materializing the full result set in memory before the first byte is written. No new library dependency beyond a minimal CSV-row-encoding helper (escaping, not a full CSV parser — this is write-only).
+
+### 18.4 Backend Testing
+
+`payroll-report.e2e-spec.ts` (§15) — JSON/CSV agreement, no independent recomputation, and Manager restaurant-scoping, as listed in §15's testing plan above.

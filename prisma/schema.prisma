@@ -1,0 +1,338 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CompanyMembershipRole {
+  OWNER
+}
+
+enum PlanStatus {
+  ACTIVE // billing seam (FDD §3) — unused until Billing FDD lands
+  NONE
+}
+
+enum CompanyStatus {
+  ACTIVE
+  SUSPENDED // Platform Admin action, reversible; distinct from isDeleted (FDD §4.2)
+}
+
+enum InviteRole {
+  OWNER
+  MANAGER
+}
+
+enum ShiftSource {
+  MANUAL
+  AI_GENERATED
+}
+
+enum PolicyScope {
+  COMPANY
+  RESTAURANT
+}
+
+enum RoundingDirection {
+  NEAREST
+  UP
+  DOWN
+}
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  passwordHash    String
+  emailVerifiedAt DateTime?
+  isPlatformAdmin Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  ownedCompanies     Company[]            @relation("CompanyOwner")
+  memberships        CompanyMembership[]
+  restaurantManagers RestaurantManager[]
+  auditLogs          AuditLog[]           @relation("AuditActor")
+  updatedFlags       CompanyFeatureFlag[] @relation("FlagUpdatedBy")
+  refreshTokens      RefreshToken[]
+  sentInvites        Invite[]             @relation("InviteSender")
+
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  tokenHash String    @unique
+  revokedAt DateTime?
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model Company {
+  id         String        @id @default(uuid())
+  name       String
+  slug       String        @unique
+  status     CompanyStatus @default(ACTIVE) // resolves gap flagged in review: suspend/reinstate had no backing field
+  planStatus PlanStatus    @default(NONE)
+  ownerUserId String
+  owner      User          @relation("CompanyOwner", fields: [ownerUserId], references: [id])
+  isDeleted  Boolean       @default(false)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  memberships       CompanyMembership[]
+  restaurants       Restaurant[]
+  featureFlags      CompanyFeatureFlag[]
+  payrollPolicies   PayrollAdjustmentPolicy[]
+  auditLogs         AuditLog[]
+  invites           Invite[]
+
+  @@index([slug])
+}
+
+model CompanyMembership {
+  id        String                 @id @default(uuid())
+  userId    String
+  companyId String
+  role      CompanyMembershipRole
+  user      User                   @relation(fields: [userId], references: [id])
+  company   Company                @relation(fields: [companyId], references: [id])
+  createdAt DateTime               @default(now())
+
+  @@unique([userId, companyId])
+  @@index([companyId])
+}
+
+model Restaurant {
+  id                String    @id @default(uuid())
+  companyId         String
+  company           Company   @relation(fields: [companyId], references: [id])
+  name              String
+  address           String
+  timezone          String // IANA tz, e.g. "America/New_York" — all shift/timelog math is done in this tz
+  deviceAuthRequired Boolean   @default(false)
+  isDeleted         Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  managers         RestaurantManager[]
+  staff            Staff[]
+  shifts           Shift[]
+  timeLogs         TimeLog[]
+  devices          Device[]
+  enrollmentCodes  DeviceEnrollmentCode[]
+  payrollPolicies  PayrollAdjustmentPolicy[]
+
+  @@index([companyId])
+}
+
+model RestaurantManager {
+  id           String     @id @default(uuid())
+  userId       String
+  restaurantId String
+  companyId    String // denormalized (FDD §4.3) — this join table is tenant-owned like any
+  // other; added so it actually gets both enforcement layers (§4.1/§4.2)
+  // instead of silently falling outside both
+  user         User       @relation(fields: [userId], references: [id])
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@unique([userId, restaurantId])
+  @@index([restaurantId])
+  @@index([companyId])
+}
+
+model Staff {
+  id                String    @id @default(uuid())
+  restaurantId      String
+  companyId         String // denormalized (FDD §4.3)
+  restaurant        Restaurant @relation(fields: [restaurantId], references: [id])
+  name              String
+  pinHash           String
+  weeklyHourCap     Decimal?  @db.Decimal(6, 2)
+  employmentDetails Json?     // free-form — title, hourly rate display, etc.; not used in payroll math
+  isDeleted         Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  shifts   Shift[]
+  timeLogs TimeLog[]
+
+  @@index([companyId])
+  @@index([restaurantId])
+  @@unique([restaurantId, pinHash]) // PIN uniqueness is per-restaurant, not global
+}
+
+model Shift {
+  id           String      @id @default(uuid())
+  restaurantId String
+  companyId    String
+  staffId      String
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id])
+  staff        Staff       @relation(fields: [staffId], references: [id])
+  startTime    DateTime
+  endTime      DateTime
+  source       ShiftSource @default(MANUAL)
+  draftBatchId String? // set only for source=AI_GENERATED, until published (§11)
+  publishedAt  DateTime? // null = draft, excluded from staff/kiosk-facing queries (§11)
+  isDeleted    Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@index([companyId])
+  @@index([restaurantId, startTime])
+  @@index([staffId, startTime])
+  @@index([draftBatchId])
+}
+
+model TimeLog {
+  id                       String    @id @default(uuid())
+  restaurantId             String
+  companyId                String
+  staffId                  String
+  restaurant               Restaurant @relation(fields: [restaurantId], references: [id])
+  staff                    Staff      @relation(fields: [staffId], references: [id])
+  clockInAt                DateTime
+  clockOutAt               DateTime?
+  breakStartAt             DateTime?
+  breakEndAt               DateTime?
+  breakMinutes             Int?       // computed at clock-out, §8
+  paidMinutes              Int?       // computed at clock-out, §8
+  adjustmentPolicySnapshot Json?     // full PayrollAdjustmentPolicy fields as applied, §8
+  deviceId                 String?
+  device                   Device?    @relation(fields: [deviceId], references: [id])
+  abandonedAlertSentAt     DateTime?  // set once the §8.4 alert fires, so it never re-fires for the same TimeLog
+  autoClosedAt             DateTime?  // set if §8.4's safety-net auto-close wrote clockOutAt, not the staff member
+  isDeleted                Boolean    @default(false)
+  createdAt                DateTime   @default(now())
+  updatedAt                DateTime   @updatedAt
+
+  @@index([companyId])
+  @@index([restaurantId, clockInAt])
+  @@index([staffId, clockInAt])
+}
+
+model Device {
+  id             String    @id @default(uuid())
+  restaurantId   String
+  companyId      String
+  restaurant     Restaurant @relation(fields: [restaurantId], references: [id])
+  secretHash     String     // hash of the enrollment secret used to mint currentTokenId
+  currentTokenId String     @unique // jti of the currently-valid device JWT; rotated on re-enrollment
+  revokedAt      DateTime?
+  lastSeenAt     DateTime?
+  isDeleted      Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  timeLogs TimeLog[]
+
+  @@index([companyId])
+  @@index([restaurantId])
+}
+
+model DeviceEnrollmentCode {
+  id           String    @id @default(uuid())
+  restaurantId String
+  companyId    String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  code         String     // 6-digit; uniqueness while unconsumed is enforced by a hand-added
+  // partial index (see migration note below), not a plain @@unique —
+  // a consumed/expired code's value must remain reusable, or the
+  // restaurant's codespace would exhaust permanently over the product's life
+  expiresAt  DateTime   // createdAt + 10 minutes
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([companyId])
+}
+
+model Invite {
+  id             String    @id @default(uuid())
+  companyId      String
+  company        Company   @relation(fields: [companyId], references: [id])
+  restaurantId   String? // null for a CompanyMembership(OWNER) invite; set for a RestaurantManager invite (§6.4)
+  invitedEmail   String
+  tokenHash      String    @unique // raw token only ever exists in the emailed link, never stored (§6.4)
+  role           InviteRole // explicit OWNER | MANAGER — resolves review finding: the original field reused CompanyMembershipRole and relied on "restaurantId is set" as an implicit signal for MANAGER, which meant the field's own value could contradict what it actually granted
+  invitedByUserId String
+  invitedBy      User      @relation("InviteSender", fields: [invitedByUserId], references: [id])
+  expiresAt      DateTime  // createdAt + 7 days
+  consumedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([companyId])
+  @@index([invitedEmail])
+}
+
+model AuditLog {
+  id           String    @id @default(uuid())
+  companyId    String? // nullable for platform-level actions (FDD §4.2)
+  company      Company?  @relation(fields: [companyId], references: [id])
+  restaurantId String? // denormalized when the audited entity belongs to one restaurant (resolves Manager-visibility gap flagged in review, §5)
+  actorUserId  String
+  actor        User      @relation("AuditActor", fields: [actorUserId], references: [id])
+  action       String    // e.g. "restaurant.created", "feature_flag.updated"
+  entityType   String
+  entityId     String
+  metadata     Json?
+  createdAt    DateTime  @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([entityType, entityId])
+  @@index([restaurantId, createdAt])
+}
+
+model Feature {
+  key            String   @id // e.g. "AI_SCHEDULING"
+  description    String
+  defaultEnabled Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  flags CompanyFeatureFlag[]
+}
+
+model CompanyFeatureFlag {
+  id              String   @id @default(uuid())
+  companyId       String
+  featureKey      String
+  company         Company  @relation(fields: [companyId], references: [id])
+  feature         Feature  @relation(fields: [featureKey], references: [key])
+  enabled         Boolean
+  updatedByUserId String
+  updatedBy       User     @relation("FlagUpdatedBy", fields: [updatedByUserId], references: [id])
+  updatedAt       DateTime @updatedAt
+
+  @@unique([companyId, featureKey])
+  @@index([companyId])
+}
+
+model PayrollAdjustmentPolicy {
+  id                             String            @id @default(uuid())
+  scope                          PolicyScope
+  companyId                      String
+  restaurantId                   String? // required if scope=RESTAURANT, null if scope=COMPANY
+  company                        Company           @relation(fields: [companyId], references: [id])
+  restaurant                     Restaurant?       @relation(fields: [restaurantId], references: [id])
+  roundingIncrementMinutes       Int               @default(0) // 0 = no rounding
+  roundingDirection              RoundingDirection @default(NEAREST)
+  gracePeriodMinutes             Int               @default(0)
+  autoDeductBreakMinutes         Int               @default(0)
+  autoDeductBreakThresholdMinutes Int? // null = auto-deduct never triggers
+  createdAt                      DateTime          @default(now())
+  updatedAt                      DateTime          @updatedAt
+
+  @@index([companyId])
+  @@index([restaurantId])
+  // Note: partial unique indexes on (companyId) WHERE scope='COMPANY' and
+  // (restaurantId) WHERE scope='RESTAURANT' are added via hand-edited migration (see notes below)
+}
