@@ -8,6 +8,9 @@ export type { BoxProps } from './components/Box';
 export { Button } from './components/Button';
 export type { ButtonProps } from './components/Button';
 
+export { IconButton } from './components/IconButton';
+export type { IconButtonProps } from './components/IconButton';
+
 export { AppShell } from './components/AppShell';
 export type { AppShellProps } from './components/AppShell';
 
