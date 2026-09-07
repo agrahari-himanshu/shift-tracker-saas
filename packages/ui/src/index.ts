@@ -29,6 +29,9 @@ export type { DividerProps } from './components/Divider';
 export { Label } from './components/Label';
 export type { LabelProps } from './components/Label';
 
+export { Link } from './components/Link';
+export type { LinkProps } from './components/Link';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
