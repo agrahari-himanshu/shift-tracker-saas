@@ -16,6 +16,9 @@ const ResetPasswordPage = lazy(() =>
 const TeamManagementPage = lazy(() =>
   import('@/pages/TeamManagementPage').then((m) => ({ default: m.TeamManagementPage })),
 );
+const DeviceManagementPage = lazy(() =>
+  import('@/pages/DeviceManagementPage').then((m) => ({ default: m.DeviceManagementPage })),
+);
 const StaffManagementPage = lazy(() =>
   import('@/pages/StaffManagementPage').then((m) => ({ default: m.StaffManagementPage })),
 );
@@ -34,6 +37,7 @@ export function App() {
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/companies/:companyId/team" element={<TeamManagementPage />} />
+          <Route path="/restaurants/:restaurantId/devices" element={<DeviceManagementPage />} />
           <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
           <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
         </Routes>

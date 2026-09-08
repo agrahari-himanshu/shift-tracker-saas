@@ -4,10 +4,8 @@ import { JwtService } from '@nestjs/jwt';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as bcrypt from 'bcrypt';
 import { randomBytes, createHash } from 'node:crypto';
-import { plainToInstance } from 'class-transformer';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { UserResponseDto } from './dto/user-response.dto';
 
 const PASSWORD_BCRYPT_COST = 12;
 const EMAIL_VERIFICATION_TTL_HOURS = 24;
@@ -57,6 +55,21 @@ export class AuthService {
     });
   }
 
+  /**
+   * Mint an access token for a user who just gained (or already held) membership via
+   * invite acceptance (TDD §6.4/§6.5). Kept public and thin — `CompaniesService` has no
+   * business re-deriving JWT-signing details itself, so it calls through here rather than
+   * duplicating `signAccessToken`'s secret/expiry handling.
+   */
+  async issueAccessTokenForMembership(params: { userId: string; companyId: string; role: string }) {
+    const accessToken = await this.signAccessToken({
+      userId: params.userId,
+      companyId: params.companyId,
+      role: params.role,
+    });
+    return { accessToken, expiresIn: this.accessTokenExpiresInSeconds() };
+  }
+
   private accessTokenExpiresInSeconds(): number {
     const raw = this.config.get<string>('JWT_ACCESS_EXPIRATION', '15m');
     const match = /^(\d+)([smhd])$/.exec(raw);
@@ -68,18 +81,22 @@ export class AuthService {
   }
 
   /**
-   * Transform Prisma User to UserResponseDto class instance.
-   * The class has @Transform decorators that ClassSerializerInterceptor will use to convert dates to ISO strings.
-   * Excludes sensitive fields like passwordHash via @Exclude() (TDD §13.2 — never expose password hash).
+   * Shape the raw Prisma User into the plain fields UserResponseDto exposes, leaving Date
+   * values as Date objects. Serialization (via UserResponseDto's @Transform decorators) happens
+   * exactly once, at the outermost boundary — the controller's plainToInstance(AuthTokensResponseDto, ...)
+   * call, which recurses into this nested `user` field because AuthTokensResponseDto.user carries
+   * @Type(() => UserResponseDto). Doing it here too would double-apply @Transform and throw
+   * (class-transformer would call .toISOString() on a string already converted the first time).
+   * Excludes sensitive fields like passwordHash by simply not including them (TDD §13.2).
    */
-  private toUserResponseDto(user: { id: string; email: string; emailVerifiedAt: Date | null; isPlatformAdmin: boolean; createdAt: Date }): UserResponseDto {
-    return plainToInstance(UserResponseDto, {
+  private toUserResponseDto(user: { id: string; email: string; emailVerifiedAt: Date | null; isPlatformAdmin: boolean; createdAt: Date }) {
+    return {
       id: user.id,
       email: user.email,
       emailVerifiedAt: user.emailVerifiedAt,
       isPlatformAdmin: user.isPlatformAdmin,
       createdAt: user.createdAt,
-    });
+    };
   }
 
   async signup(email: string, password: string, companyName: string) {

@@ -1,0 +1,1 @@
+export { KioskShellView } from './KioskShellView';

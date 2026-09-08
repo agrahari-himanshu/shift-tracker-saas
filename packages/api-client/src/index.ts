@@ -1,4 +1,4 @@
-export { ApiClient } from './http-client';
+export { ApiClient, ApiError } from './http-client';
 export type { ApiClientConfig } from './http-client';
 
 export { WsClient } from './ws-client';

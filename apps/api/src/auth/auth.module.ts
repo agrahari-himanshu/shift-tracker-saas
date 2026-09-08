@@ -12,11 +12,15 @@ import { TenantGuard } from '../common/tenant/tenant.guard';
 import { PlatformAdminGuard } from '../platform-admin/platform-admin.guard';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RateLimiterService } from '@shift-tracker/rate-limiter';
+import { CacheModule } from '@shift-tracker/cache';
+import { RestaurantManagerModule } from '../restaurants/restaurant-manager.module';
 
 @Module({
   imports: [
     PassportModule,
     NotificationsModule,
+    RestaurantManagerModule,
+    CacheModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

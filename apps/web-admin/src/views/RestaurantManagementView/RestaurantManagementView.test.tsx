@@ -24,7 +24,7 @@ const restaurantList = [
     address: '123 Main St',
     timezone: 'America/New_York',
     deviceAuthRequired: false,
-    createdAt: '2026-01-01',
+    createdAt: '2026-01-01', updatedAt: '2026-01-01',
   },
   {
     id: 'r2',
@@ -33,7 +33,7 @@ const restaurantList = [
     address: '456 Uptown Ave',
     timezone: 'America/Chicago',
     deviceAuthRequired: true,
-    createdAt: '2026-01-02',
+    createdAt: '2026-01-02', updatedAt: '2026-01-02',
   },
 ];
 

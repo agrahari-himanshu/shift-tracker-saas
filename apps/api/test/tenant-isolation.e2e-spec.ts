@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
+import { runWithTenantContext } from '../src/common/tenant/tenant-context';
 
 /**
  * TDD §4.1/§15 — Company A's JWT must never read/write Company B's Company/CompanyMembership
@@ -110,14 +111,16 @@ describe('tenant-isolation (e2e)', () => {
     const b = await signup('b5@example.com', 'CompanyB5');
 
     // Create a restaurant in Company B
-    const restaurantB = await prisma.restaurant.create({
-      data: {
-        companyId: b.companyId,
-        name: 'RestaurantB',
-        address: '123 Main St',
-        timezone: 'America/New_York',
-      },
-    });
+    const restaurantB = await runWithTenantContext({ companyId: b.companyId }, () =>
+      prisma.restaurant.create({
+        data: {
+          companyId: b.companyId,
+          name: 'RestaurantB',
+          address: '123 Main St',
+          timezone: 'America/New_York',
+        },
+      }),
+    );
 
     // Attempt to read Company B's restaurant while in Company A's context.
     // With RLS enforced, this should return no rows even though the restaurant exists.
@@ -138,14 +141,16 @@ describe('tenant-isolation (e2e)', () => {
     // Create two restaurants in Company A
     const a = await signup('a6@example.com', 'CompanyA6');
 
-    const restaurant = await prisma.restaurant.create({
-      data: {
-        companyId: a.companyId,
-        name: 'RestaurantA',
-        address: '456 Oak Ave',
-        timezone: 'America/Los_Angeles',
-      },
-    });
+    const restaurant = await runWithTenantContext({ companyId: a.companyId }, () =>
+      prisma.restaurant.create({
+        data: {
+          companyId: a.companyId,
+          name: 'RestaurantA',
+          address: '456 Oak Ave',
+          timezone: 'America/Los_Angeles',
+        },
+      }),
+    );
 
     // Read Company A's restaurant while in Company A's context.
     // With RLS enforced, this should succeed.

@@ -6,7 +6,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 export interface AccessTokenPayload {
   sub: string;
   companyId?: string;
-  role?: 'OWNER';
+  role?: 'OWNER' | 'MANAGER';
   isPlatformAdmin?: boolean;
   iat: number;
   exp: number;

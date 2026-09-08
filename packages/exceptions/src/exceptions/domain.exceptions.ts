@@ -38,3 +38,58 @@ export class TokenExpiredOrConsumedException extends HttpException {
     super({ statusCode: HttpStatus.BAD_REQUEST, errorCode: 'TOKEN_EXPIRED_OR_CONSUMED', message }, HttpStatus.BAD_REQUEST);
   }
 }
+
+/** TDD §9 (Device Trust) — the enrollment code doesn't match any issued code at all. */
+export class EnrollmentCodeInvalidException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.NOT_FOUND, errorCode: 'ENROLLMENT_CODE_INVALID', message: 'This enrollment code is not valid.' },
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+/** TDD §9 — a real (found) code whose 10-minute single-use window has passed. */
+export class EnrollmentCodeExpiredException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.BAD_REQUEST, errorCode: 'ENROLLMENT_CODE_EXPIRED', message: 'This enrollment code has expired.' },
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+/**
+ * TDD §9 — thrown either when the pre-check finds `consumedAt` already set, or when the
+ * transaction's optimistic `UPDATE ... WHERE "consumedAt" IS NULL` affects zero rows because a
+ * concurrent request won the race first. 409, not 400 — the code was real, someone just got
+ * there first.
+ */
+export class EnrollmentCodeAlreadyConsumedException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.CONFLICT, errorCode: 'ENROLLMENT_CODE_ALREADY_CONSUMED', message: 'This enrollment code has already been redeemed.' },
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** TDD §9/FDD §7.3 — device token signature was valid but the device row is revoked. */
+export class DeviceRevokedException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.UNAUTHORIZED, errorCode: 'DEVICE_REVOKED', message: 'This device has been revoked.' },
+      HttpStatus.UNAUTHORIZED,
+    );
+  }
+}
+
+/** TDD §9 — signature valid but the token doesn't resolve to a live, matching Device row. */
+export class InvalidDeviceTokenException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.UNAUTHORIZED, errorCode: 'INVALID_DEVICE_TOKEN', message: 'Invalid device token.' },
+      HttpStatus.UNAUTHORIZED,
+    );
+  }
+}

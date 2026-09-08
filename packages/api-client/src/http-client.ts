@@ -9,6 +9,26 @@ export interface ApiClientConfig {
   getAuthToken?: () => string | null;
 }
 
+/**
+ * Thrown for any non-2xx response. Carries the HTTP `status` and the backend's
+ * `errorCode` (the discriminator Nest's domain exceptions attach — e.g.
+ * `ENROLLMENT_CODE_EXPIRED` vs. `ENROLLMENT_CODE_ALREADY_CONSUMED`, both 4xx —
+ * so a caller can branch on the *reason*, not just the message string. Still a
+ * plain `Error` subclass, so existing `catch (err) { err.message }` call sites
+ * keep working unchanged.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly errorCode?: string;
+
+  constructor(message: string, status: number, errorCode?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.errorCode = errorCode;
+  }
+}
+
 export class ApiClient {
   private baseUrl: string;
   private getAuthToken: () => string | null;
@@ -36,14 +56,21 @@ export class ApiClient {
   }
 
   /**
-   * Extract error message from error response body.
+   * Build an `ApiError` from a non-ok response, extracting the backend's
+   * `message`/`errorCode` when the body is JSON (Nest's default exception
+   * filter serializes `HttpException`'s response object as-is — see
+   * `packages/exceptions`), falling back to a generic status-text message.
    */
-  private async extractErrorMessage(response: Response): Promise<string> {
+  private async buildError(response: Response): Promise<ApiError> {
     try {
       const body = await response.json();
-      return body.message || `HTTP ${response.status}: ${response.statusText}`;
+      return new ApiError(
+        body?.message || `HTTP ${response.status}: ${response.statusText}`,
+        response.status,
+        body?.errorCode,
+      );
     } catch {
-      return `HTTP ${response.status}: ${response.statusText}`;
+      return new ApiError(`HTTP ${response.status}: ${response.statusText}`, response.status);
     }
   }
 
@@ -61,8 +88,7 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      const message = await this.extractErrorMessage(response);
-      throw new Error(message);
+      throw await this.buildError(response);
     }
 
     return response.json();
@@ -84,8 +110,7 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      const message = await this.extractErrorMessage(response);
-      throw new Error(message);
+      throw await this.buildError(response);
     }
 
     return response.json();
@@ -107,8 +132,7 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      const message = await this.extractErrorMessage(response);
-      throw new Error(message);
+      throw await this.buildError(response);
     }
 
     return response.json();
@@ -130,8 +154,7 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      const message = await this.extractErrorMessage(response);
-      throw new Error(message);
+      throw await this.buildError(response);
     }
 
     return response.json();
@@ -151,8 +174,7 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      const message = await this.extractErrorMessage(response);
-      throw new Error(message);
+      throw await this.buildError(response);
     }
 
     return response.json();
@@ -171,7 +193,7 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      throw new ApiError(`HTTP ${response.status}: ${response.statusText}`, response.status);
     }
 
     return response.blob();

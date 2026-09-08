@@ -31,7 +31,24 @@ export * from './companies/paginated-members-response.dto';
 export * from './platform-admin/platform-company-response.dto';
 export * from './platform-admin/list-companies-query.dto';
 
+// Restaurants
+export * from './restaurants/restaurant-response.dto';
+export * from './restaurants/create-restaurant-request.dto';
+export * from './restaurants/update-restaurant-request.dto';
+
+// Staff
+export * from './staff/staff-response.dto';
+export * from './staff/create-staff-request.dto';
+export * from './staff/update-staff-request.dto';
+
 // Feature flags
 export * from './feature-flags/feature-flags.types';
 export * from './feature-flags/feature-flag-response.dto';
 export * from './feature-flags/set-feature-flag-request.dto';
+
+// Devices
+export * from './devices/generate-enrollment-code-request.dto';
+export * from './devices/redeem-enrollment-code-request.dto';
+export * from './devices/enrollment-code-response.dto';
+export * from './devices/device-redeem-response.dto';
+export * from './devices/device-response.dto';

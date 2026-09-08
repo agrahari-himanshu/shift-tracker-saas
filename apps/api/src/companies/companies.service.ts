@@ -6,6 +6,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CompanySuspendedException, InviteExpiredOrConsumedException, LastOwnerCannotBeRemovedException } from '@shift-tracker/exceptions';
 import { tenantContextStorage } from '../common/tenant/tenant-context';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { AuthService } from '../auth/auth.service';
 
 const PASSWORD_BCRYPT_COST = 12;
 const INVITE_TTL_DAYS = 7;
@@ -24,6 +25,7 @@ export class CompaniesService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly auditLogService: AuditLogService,
+    private readonly authService: AuthService,
   ) {}
 
   /**
@@ -45,15 +47,25 @@ export class CompaniesService {
     return this.prisma.company.update({ where: { id: companyId }, data: { name } });
   }
 
+  /**
+   * TDD §6.4/§6.5 — Phase 2's MANAGER invite needs a Restaurant to scope to (Restaurant now
+   * exists, so the earlier Phase-1 narrowing that rejected every MANAGER invite is lifted
+   * here). A MANAGER invite without a `restaurantId` is simply invalid input (400) — there is
+   * nothing to scope the grant to. A `restaurantId` that doesn't belong to this company is
+   * treated exactly like any other cross-tenant object reference: 404, existence undisclosed
+   * (TDD §4.3), not a 400 — this must not tell the caller "no such restaurant" vs. "not
+   * yours."
+   */
   async createInvite(companyId: string, invitedByUserId: string, invitedEmail: string, role: 'OWNER' | 'MANAGER', restaurantId?: string) {
-    // Phase-1 narrowing (plan §2.2/US-2.2): the MANAGER branch needs a Restaurant, which
-    // doesn't exist until Phase 2 — reject with a clear 400 rather than silently accept.
-    if (role !== 'OWNER') {
-      throw new BadRequestException(
-        'Only OWNER invites are supported in this phase — restaurant-scoped MANAGER invites ship with Phase 2 once Restaurant exists.',
-      );
+    if (role === 'MANAGER') {
+      if (!restaurantId) {
+        throw new BadRequestException('restaurantId is required for MANAGER invites.');
+      }
+      const restaurant = await this.prisma.restaurant.findUnique({ where: { id: restaurantId } });
+      if (!restaurant || restaurant.companyId !== companyId) {
+        throw new NotFoundException();
+      }
     }
-    void restaurantId; // unused this phase, kept for the DTO's forward compatibility
 
     const raw = generateRawToken();
     const expiresAt = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
@@ -63,7 +75,8 @@ export class CompaniesService {
         companyId,
         invitedEmail,
         tokenHash: hashToken(raw),
-        role: 'OWNER',
+        role,
+        restaurantId: role === 'MANAGER' ? restaurantId : null,
         invitedByUserId,
         expiresAt,
       },
@@ -90,8 +103,16 @@ export class CompaniesService {
     const tokenHash = hashToken(rawToken);
 
     const rows = await this.prisma.$queryRaw<
-      Array<{ id: string; companyId: string; invitedEmail: string; consumedAt: Date | null; expiresAt: Date }>
-    >`SELECT "id", "companyId", "invitedEmail", "consumedAt", "expiresAt" FROM "Invite" WHERE "tokenHash" = ${tokenHash} LIMIT 1`;
+      Array<{
+        id: string;
+        companyId: string;
+        restaurantId: string | null;
+        invitedEmail: string;
+        role: 'OWNER' | 'MANAGER';
+        consumedAt: Date | null;
+        expiresAt: Date;
+      }>
+    >`SELECT "id", "companyId", "restaurantId", "invitedEmail", "role", "consumedAt", "expiresAt" FROM "Invite" WHERE "tokenHash" = ${tokenHash} LIMIT 1`;
     const invite = rows[0];
 
     if (!invite || invite.consumedAt || invite.expiresAt < new Date()) {
@@ -103,7 +124,7 @@ export class CompaniesService {
       throw new CompanySuspendedException();
     }
 
-    return tenantContextStorage.run({ companyId: invite.companyId }, async () => {
+    const result = await tenantContextStorage.run({ companyId: invite.companyId }, async () => {
       const user = await this.prisma.user.findUnique({ where: { email: invite.invitedEmail } });
 
       if (!user) {
@@ -121,6 +142,9 @@ export class CompaniesService {
         // without needing the interactive form's per-step result access.
         const newUserId = randomUUID();
         const newMembershipId = randomUUID();
+        const newManagerId = randomUUID();
+        const isManagerInvite = invite.role === 'MANAGER' && Boolean(invite.restaurantId);
+
         // `Invite.update` still goes through raw SQL here, same reasoning as the initial
         // token lookup above: even the array form of `$transaction` was observed (empirically,
         // against this Prisma version's tracing/AsyncResource wrapping) to lose the
@@ -129,28 +153,81 @@ export class CompaniesService {
         // fully validated by this point (looked up + suspension-checked above), so a raw,
         // parameterized `UPDATE` is safe and sidesteps the middleware's ambient-context lookup
         // entirely rather than silently skipping its check.
-        const [, membership] = await this.prisma.$transaction([
+        const ops: unknown[] = [
           this.prisma.user.create({
             data: { id: newUserId, email: invite.invitedEmail, passwordHash, emailVerifiedAt: new Date() },
           }),
           this.prisma.companyMembership.create({
-            data: { id: newMembershipId, userId: newUserId, companyId: invite.companyId, role: 'OWNER' },
+            data: { id: newMembershipId, userId: newUserId, companyId: invite.companyId, role: invite.role },
           }),
-          this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`,
-        ]);
+        ];
+        if (isManagerInvite) {
+          ops.push(
+            this.prisma.restaurantManager.create({
+              data: { id: newManagerId, userId: newUserId, restaurantId: invite.restaurantId!, companyId: invite.companyId },
+            }),
+          );
+        }
+        ops.push(this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`);
+
+        const results = (await this.prisma.$transaction(ops as [])) as unknown[];
+        const membership = results[1] as { id: string; userId: string; companyId: string; role: string };
         await this.recordInviteAcceptedAudit(invite.companyId, membership);
+        if (isManagerInvite) {
+          const manager = results[2] as { id: string; userId: string; restaurantId: string };
+          await this.recordManagerAssignedAudit(invite.companyId, membership.userId, manager);
+        }
         return { membership, isNewUser: true };
       }
 
-      const [membership] = await this.prisma.$transaction([
-        this.prisma.companyMembership.create({
-          data: { userId: user.id, companyId: invite.companyId, role: 'OWNER' },
-        }),
-        this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`,
-      ]);
-      await this.recordInviteAcceptedAudit(invite.companyId, membership);
+      // Existing user: they may already hold a CompanyMembership for this company (e.g. a
+      // MANAGER accepting a second restaurant-scoped invite into the same company) —
+      // `@@unique([userId, companyId])` means creating a second row would throw, so this is a
+      // genuine "grant already exists, just add the new restaurant scope" case, not an error.
+      const existingMembership = await this.prisma.companyMembership.findUnique({
+        where: { userId_companyId: { userId: user.id, companyId: invite.companyId } },
+      });
+
+      const membershipId = randomUUID();
+      const managerId = randomUUID();
+      const isManagerInvite = invite.role === 'MANAGER' && Boolean(invite.restaurantId);
+
+      const ops: unknown[] = [];
+      if (!existingMembership) {
+        ops.push(
+          this.prisma.companyMembership.create({
+            data: { id: membershipId, userId: user.id, companyId: invite.companyId, role: invite.role },
+          }),
+        );
+      }
+      if (isManagerInvite) {
+        ops.push(
+          this.prisma.restaurantManager.create({
+            data: { id: managerId, userId: user.id, restaurantId: invite.restaurantId!, companyId: invite.companyId },
+          }),
+        );
+      }
+      ops.push(this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`);
+
+      const results = (await this.prisma.$transaction(ops as [])) as unknown[];
+      const membership = existingMembership ?? (results[0] as { id: string; userId: string; companyId: string; role: string });
+      if (!existingMembership) {
+        await this.recordInviteAcceptedAudit(invite.companyId, membership);
+      }
+      if (isManagerInvite) {
+        const manager = results[existingMembership ? 0 : 1] as { id: string; userId: string; restaurantId: string };
+        await this.recordManagerAssignedAudit(invite.companyId, user.id, manager);
+      }
       return { membership, isNewUser: false };
     });
+
+    const { accessToken, expiresIn } = await this.authService.issueAccessTokenForMembership({
+      userId: result.membership.userId,
+      companyId: invite.companyId,
+      role: result.membership.role,
+    });
+
+    return { ...result, accessToken, expiresIn };
   }
 
   // TDD §6.4 point 3 — granting access via invite-accept is audited even though the caller is
@@ -163,6 +240,20 @@ export class CompaniesService {
       action: 'company_membership.created_via_invite',
       entityType: 'CompanyMembership',
       entityId: membership.id,
+    });
+  }
+
+  // Same unauthenticated-actor reasoning as `recordInviteAcceptedAudit` above — a MANAGER
+  // invite acceptance also grants a RestaurantManager row, which is itself an audited model
+  // (TDD §13.3), and there's no req.user here for AuditLogInterceptor to key off of.
+  private async recordManagerAssignedAudit(companyId: string, actorUserId: string, manager: { id: string; restaurantId: string }) {
+    await this.auditLogService.record({
+      companyId,
+      restaurantId: manager.restaurantId,
+      actorUserId,
+      action: 'RestaurantManager.created',
+      entityType: 'RestaurantManager',
+      entityId: manager.id,
     });
   }
 

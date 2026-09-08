@@ -65,14 +65,19 @@ describe('invite-flow (e2e)', () => {
     expect(auditRow).not.toBeNull();
   });
 
-  it('rejects a MANAGER role invite with a clear 400 (Phase-1 narrowing)', async () => {
+  // Revision note: Phase 2 has landed (Restaurant now exists) — MANAGER invites are accepted
+  // as long as they carry a restaurantId scoping the grant. See
+  // restaurant-manager-assignment.e2e-spec.ts for the full assign/accept/revoke coverage;
+  // this file keeps just the "invalid input" edge case since it's a companies-controller
+  // validation concern, not a manager-assignment one.
+  it('rejects a MANAGER role invite with no restaurantId with a clear 400', async () => {
     const owner = await signup('owner2@example.com', 'Co2');
     const res = await request(app.getHttpServer())
       .post(`/companies/${owner.companyId}/invites`)
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ invitedEmail: 'manager@example.com', role: 'MANAGER' })
       .expect(400);
-    expect(res.body.message).toContain('Phase 2');
+    expect(res.body.message).toContain('restaurantId');
   });
 
   it('accepting for a brand-new email creates User + CompanyMembership in one transaction', async () => {

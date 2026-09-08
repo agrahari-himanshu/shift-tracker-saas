@@ -8,14 +8,14 @@
  */
 
 import { ApiClient, WsClient } from '@shift-tracker/api-client';
+import { deviceTokenStore } from './deviceTokenStore';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
 const wsUrl = import.meta.env.VITE_WS_URL || 'http://localhost:3000';
 
-// Placeholder: auth token getter will be wired in Phase 1
-const getAuthToken = (): string | null => {
-  return localStorage.getItem('authToken');
-};
+// The kiosk's only credential is its enrolled device token (TDD §9) — persisted
+// via `deviceTokenStore`, never the placeholder `authToken` key web-admin uses.
+const getAuthToken = (): string | null => deviceTokenStore.getToken();
 
 export const httpClient = new ApiClient({
   baseUrl: apiBaseUrl,

@@ -1,4 +1,4 @@
-import { Exclude, Expose } from 'class-transformer';
+import { Exclude, Expose, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { UserResponseDto } from './user-response.dto';
 
@@ -24,6 +24,7 @@ export class AuthTokensResponseDto {
 
   @Expose()
   @ApiProperty({ type: UserResponseDto })
+  @Type(() => UserResponseDto)
   user!: UserResponseDto;
 
   @Expose()

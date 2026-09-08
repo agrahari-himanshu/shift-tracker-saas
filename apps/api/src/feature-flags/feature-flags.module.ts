@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CacheModule } from '@shift-tracker/cache';
 import { AuthModule } from '../auth/auth.module';
 import { FeatureFlagService } from './feature-flag.service';
 import { FeatureFlagGuard } from './feature-flag.guard';
@@ -6,7 +7,7 @@ import { FeatureFlagsController } from './feature-flags.controller';
 import { PLAN_CONTEXT_RESOLVER, NoopPlanContextResolver } from './plan-context.resolver';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, CacheModule],
   controllers: [FeatureFlagsController],
   providers: [
     FeatureFlagService,

@@ -12,6 +12,7 @@ datasource db {
 
 enum CompanyMembershipRole {
   OWNER
+  MANAGER
 }
 
 enum PlanStatus {
@@ -309,8 +310,11 @@ model AuditLog {
   companyId    String? // nullable for platform-level actions (FDD §4.2)
   company      Company?  @relation(fields: [companyId], references: [id])
   restaurantId String? // denormalized when the audited entity belongs to one restaurant (resolves Manager-visibility gap flagged in review, §5)
-  actorUserId  String
-  actor        User      @relation("AuditActor", fields: [actorUserId], references: [id])
+  actorUserId  String?   // nullable: TDD §9's one unauthenticated write (`POST /devices/redeem`)
+                          // has no human actor at all — `null` here is the honest value ("no
+                          // actor", not a fabricated one), never a sentinel string like
+                          // "unknown", which would silently violate the `actorUserId` FK anyway.
+  actor        User?     @relation("AuditActor", fields: [actorUserId], references: [id])
   action       String    // e.g. "restaurant.created", "feature_flag.updated"
   entityType   String
   entityId     String

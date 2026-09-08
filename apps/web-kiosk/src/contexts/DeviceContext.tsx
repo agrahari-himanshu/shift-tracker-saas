@@ -1,34 +1,29 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { useState } from 'react';
+import createContainer from 'constate';
 
 /**
- * Device context for kiosk.
- * Minimal Phase 0 skeleton; will expand in Phase 1 with device enrollment/revocation.
- * NOTE: kiosk does NOT have StaffContext or useTimeTracking — those are added when
- * real clock-in/out endpoints exist in Phase 1.
+ * Raw context (frontend TDD §4.2) — state only, no fetching/persistence. Owns
+ * the current enrollment (or lack of one); `useDeviceEnrollment` is the
+ * composed hook that hydrates this from `deviceTokenStore` on mount, redeems a
+ * code, and will (once the kiosk's punch UI exists) subscribe to the
+ * `device.revoked` WS event per the project's DeviceContext↔device.revoked
+ * table entry — not added yet, since there's no punch UI to force back to the
+ * enrollment screen until Phase 5 lands.
  */
-
-export interface DeviceContextValue {
-  deviceId: string | null;
-  setDeviceId: (id: string | null) => void;
-  isEnrolled: boolean;
-}
-
-const DeviceContext = createContext<DeviceContextValue | undefined>(undefined);
-
-export function DeviceProvider({ children }: { children: ReactNode }) {
+function useDeviceContextValue() {
   const [deviceId, setDeviceId] = useState<string | null>(null);
+  const [restaurantId, setRestaurantId] = useState<string | null>(null);
+  const [deviceToken, setDeviceToken] = useState<string | null>(null);
 
-  return (
-    <DeviceContext.Provider value={{ deviceId, setDeviceId, isEnrolled: !!deviceId }}>
-      {children}
-    </DeviceContext.Provider>
-  );
+  return {
+    deviceId,
+    setDeviceId,
+    restaurantId,
+    setRestaurantId,
+    deviceToken,
+    setDeviceToken,
+    isEnrolled: Boolean(deviceId && deviceToken),
+  };
 }
 
-export function useDeviceContext() {
-  const context = useContext(DeviceContext);
-  if (!context) {
-    throw new Error('useDeviceContext must be used within DeviceProvider');
-  }
-  return context;
-}
+export const [DeviceProvider, useDeviceContext] = createContainer(useDeviceContextValue);

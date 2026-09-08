@@ -81,7 +81,11 @@ export function StaffManagementView({ restaurantId }: StaffManagementViewProps) 
         <DialogTitle>{editingStaffId ? 'Edit staff member' : 'Add staff member'}</DialogTitle>
         <DialogContent>
           <StaffForm
-            initialValues={editingStaff ? { name: editingStaff.name, weeklyHourCap: editingStaff.weeklyHourCap } : undefined}
+            initialValues={
+              editingStaff
+                ? { name: editingStaff.name, weeklyHourCap: editingStaff.weeklyHourCap ?? undefined }
+                : undefined
+            }
             isSubmitting={isSubmitting}
             onSubmit={handleSubmit}
             onCancel={formDialog.close}

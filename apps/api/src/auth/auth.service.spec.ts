@@ -28,6 +28,7 @@ function makePrismaStub(tokens: Array<{ id: string; userId: string; tokenHash: s
     },
     companyMembership: {
       findFirst: jest.fn(async () => null),
+      findMany: jest.fn(async () => []),
     },
     $transaction: jest.fn(async (arg: any) => {
       if (typeof arg === 'function') return arg({ refreshToken });

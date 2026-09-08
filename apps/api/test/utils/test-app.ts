@@ -12,6 +12,11 @@ export async function createTestApp(): Promise<INestApplication> {
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   await app.init();
+  // Bind an ephemeral port so specs that need a real socket address (e.g. Socket.io e2e
+  // specs calling app.getHttpServer().address()) get a non-null result. Supertest-based
+  // specs are unaffected — they drive the underlying http.Server directly regardless of
+  // whether listen() was called.
+  await app.listen(0);
   return app;
 }
 

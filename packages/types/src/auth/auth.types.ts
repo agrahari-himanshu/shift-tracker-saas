@@ -40,11 +40,17 @@ export interface UserResponseDto {
   createdAt: string;
 }
 
-/** One row of `CompanyMembership`, joined with the role — this phase is OWNER-only (plan §1). */
+/**
+ * One row of `CompanyMembership`, joined with the role. Widened from OWNER-only
+ * (plan §1) to include `MANAGER` for Phase 3's device-management route guard
+ * (TDD §9 — `POST /devices/enrollment-codes`/`:id/revoke` are OWNER/MANAGER,
+ * mirroring the backend's `RestaurantManager` role, which Phase 2 already
+ * introduced server-side).
+ */
 export interface CompanyMembershipResponseDto {
   id: string;
   companyId: string;
-  role: 'OWNER';
+  role: 'OWNER' | 'MANAGER';
 }
 
 /**

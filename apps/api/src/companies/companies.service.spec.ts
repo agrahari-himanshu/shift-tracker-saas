@@ -19,7 +19,7 @@ describe('CompaniesService.removeMember — last-owner guard (US-2.4)', () => {
   it('throws LastOwnerCannotBeRemovedException when exactly one OWNER membership remains', async () => {
     const memberships = [{ id: 'm1', companyId: 'c1', role: 'OWNER' }];
     const prisma = makePrismaStub(memberships);
-    const service = new CompaniesService(prisma as any, {} as any, {} as any);
+    const service = new CompaniesService(prisma as any, {} as any, {} as any, {} as any);
 
     await expect(service.removeMember('c1', 'm1')).rejects.toThrow(LastOwnerCannotBeRemovedException);
     expect(memberships).toHaveLength(1); // not deleted
@@ -31,7 +31,7 @@ describe('CompaniesService.removeMember — last-owner guard (US-2.4)', () => {
       { id: 'm2', companyId: 'c1', role: 'OWNER' },
     ];
     const prisma = makePrismaStub(memberships);
-    const service = new CompaniesService(prisma as any, {} as any, {} as any);
+    const service = new CompaniesService(prisma as any, {} as any, {} as any, {} as any);
 
     await service.removeMember('c1', 'm2');
     expect(memberships).toHaveLength(1);
@@ -40,7 +40,7 @@ describe('CompaniesService.removeMember — last-owner guard (US-2.4)', () => {
   it('404s for a membership id that does not belong to this company (cross-tenant, not 403)', async () => {
     const memberships = [{ id: 'm1', companyId: 'other-company', role: 'OWNER' }];
     const prisma = makePrismaStub(memberships);
-    const service = new CompaniesService(prisma as any, {} as any, {} as any);
+    const service = new CompaniesService(prisma as any, {} as any, {} as any, {} as any);
 
     await expect(service.removeMember('c1', 'm1')).rejects.toThrow(NotFoundException);
   });

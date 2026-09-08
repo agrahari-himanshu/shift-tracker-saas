@@ -12,7 +12,7 @@ export class InviteAcceptController {
   @Post(':token/accept')
   @HttpCode(HttpStatus.OK)
   async accept(@Param('token') token: string, @Body() body: InviteAcceptRequestDto) {
-    const { membership, isNewUser } = await this.companiesService.acceptInvite(token, body.password);
-    return { membershipId: membership.id, companyId: membership.companyId, isNewUser };
+    const { membership, isNewUser, accessToken, expiresIn } = await this.companiesService.acceptInvite(token, body.password);
+    return { membershipId: membership.id, companyId: membership.companyId, isNewUser, accessToken, expiresIn };
   }
 }

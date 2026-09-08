@@ -4,7 +4,10 @@ import { PrismaService } from '../common/prisma/prisma.service';
 export interface RecordAuditLogInput {
   companyId: string | null;
   restaurantId?: string | null;
-  actorUserId: string;
+  // `null` for the one legitimately unauthenticated write (TDD §9, `POST /devices/redeem`) —
+  // there is no human actor for that action, and `actorUserId` has a real FK to `User`, so no
+  // sentinel string value is a legal (or honest) substitute.
+  actorUserId: string | null;
   action: string;
   entityType: string;
   entityId: string;

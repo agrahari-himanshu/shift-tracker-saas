@@ -17,8 +17,8 @@ vi.mock('../services/staffService', () => ({
 const wrapper = ({ children }: { children: ReactNode }) => <StaffProvider>{children}</StaffProvider>;
 
 const staffList = [
-  { id: 's1', restaurantId: 'r1', companyId: 'c1', name: 'Alice', weeklyHourCap: 40, createdAt: '2026-01-01' },
-  { id: 's2', restaurantId: 'r1', companyId: 'c1', name: 'Bob', weeklyHourCap: 30, createdAt: '2026-01-02' },
+  { id: 's1', restaurantId: 'r1', companyId: 'c1', name: 'Alice', weeklyHourCap: 40, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
+  { id: 's2', restaurantId: 'r1', companyId: 'c1', name: 'Bob', weeklyHourCap: 30, createdAt: '2026-01-02', updatedAt: '2026-01-02' },
 ];
 
 describe('useStaffManagement', () => {
