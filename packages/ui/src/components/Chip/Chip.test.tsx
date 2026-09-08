@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
-import FiberNewIcon from '@mui/icons-material/FiberNew';
 import { theme } from '../../theme';
 import { Chip } from './Chip';
 
