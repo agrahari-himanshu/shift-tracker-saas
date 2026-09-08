@@ -17,6 +17,7 @@ export const MuiCheckbox = {
     },
   },
   defaultProps: {
+    size: 'small',
     disableRipple: true,
   },
 };

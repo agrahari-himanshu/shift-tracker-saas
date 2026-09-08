@@ -17,6 +17,9 @@ export type { AppShellProps } from './components/AppShell';
 export { TextField } from './components/TextField';
 export type { TextFieldProps } from './components/TextField';
 
+export { Checkbox } from './components/Checkbox';
+export type { CheckboxProps } from './components/Checkbox';
+
 export { ConfirmDialog } from './components/ConfirmDialog';
 export type { ConfirmDialogProps } from './components/ConfirmDialog';
 
