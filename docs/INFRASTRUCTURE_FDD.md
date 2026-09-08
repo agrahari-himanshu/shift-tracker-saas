@@ -23,7 +23,9 @@ Standard two-tier VPC: public subnets hold the ALB and NAT gateways; private sub
 
 ## 5. Secrets
 
-AWS Secrets Manager for DB credentials, JWT signing keys, and payment-provider API keys (Stripe/Razorpay, per `BILLING_FDD.md` §11) — injected into Fargate tasks at runtime, never committed to the repo or baked into images.
+AWS Secrets Manager for DB credentials, JWT signing keys, payment-provider API keys (Stripe/Razorpay, per `BILLING_FDD.md` §11), and `GEMINI_API_KEY` (the Gemini credential backing `TDD/TECHNICAL_DESIGN.md` §11's AI schedule generation pipeline) — injected into Fargate tasks at runtime, never committed to the repo or baked into images.
+
+*Revision note (product-owner, 2026-09-08): `schedules-ai` added `GEMINI_API_KEY`/`GEMINI_SCHEDULE_MODEL` to `.env.example` without a corresponding entry here. `GEMINI_API_KEY` is a real third-party credential — same category as the Stripe/Razorpay keys already listed — and belongs in Secrets Manager. `GEMINI_SCHEDULE_MODEL` is a model-name string (e.g. `gemini-1.5-flash`), not a secret; it carries no confidentiality requirement and doesn't belong in Secrets Manager alongside actual credentials — it's a plain environment variable set directly in the Fargate task definition, the same way `NODE_ENV`/`LOG_LEVEL` (§14 of the TDD) are handled outside Secrets Manager.*
 
 ## 6. CI/CD
 
