@@ -13,17 +13,21 @@
   "files": ["dist", "src"],
   "scripts": {
     "build": "vite build",
-    "typecheck": "tsc --noEmit",
+    "generate:api": "ts-node scripts/generate.ts",
+    "lint": "eslint \"src/**\" --max-warnings=0",
     "test": "vitest",
-    "generate:api": "ts-node scripts/generate.ts"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "socket.io-client": "^4.7"
   },
   "devDependencies": {
+    "@eslint/js": "^9.16.0",
+    "eslint": "^9.16.0",
+    "openapi-typescript": "^6.7",
     "typescript": "^5.7",
+    "typescript-eslint": "^8.17.0",
     "vite": "^6",
-    "vitest": "^2.1",
-    "openapi-typescript": "^6.7"
+    "vitest": "^2.1"
   }
 }
