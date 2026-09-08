@@ -22,6 +22,7 @@ export * from './auth/user-response.dto';
 export * from './companies/company-response.dto';
 export * from './companies/update-company-request.dto';
 export * from './companies/invite-request.dto';
+export * from './companies/invite-response.dto';
 export * from './companies/invite-accept-request.dto';
 export * from './companies/membership-response.dto';
 export * from './companies/audit-log-response.dto';

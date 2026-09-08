@@ -27,9 +27,9 @@ describe('DashboardPage', () => {
             initialUser={{
               id: 'u1',
               email: 'owner@acme.com',
-              emailVerifiedAt: '2026-01-01',
+              emailVerifiedAt: new Date('2026-01-01'),
               isPlatformAdmin: false,
-              createdAt: '2026-01-01',
+              createdAt: new Date('2026-01-01'),
             }}
             initialMemberships={[{ id: 'm1', companyId: 'c1', role: 'OWNER' }]}
           >

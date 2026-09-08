@@ -4,7 +4,7 @@
  * (frontend TDD §2's layering rule).
  */
 import type {
-  AuthResponseDto,
+  AuthTokensResponseDto,
   ForgotPasswordRequestDto,
   LoginRequestDto,
   ResetPasswordRequestDto,
@@ -14,11 +14,11 @@ import type {
 import { httpClient } from './apiClient';
 
 export const authService = {
-  signup: (body: SignupRequestDto) => httpClient.post<AuthResponseDto>('/auth/signup', body),
+  signup: (body: SignupRequestDto) => httpClient.post<AuthTokensResponseDto>('/auth/signup', body),
 
-  login: (body: LoginRequestDto) => httpClient.post<AuthResponseDto>('/auth/login', body),
+  login: (body: LoginRequestDto) => httpClient.post<AuthTokensResponseDto>('/auth/login', body),
 
-  refresh: () => httpClient.post<AuthResponseDto>('/auth/refresh'),
+  refresh: () => httpClient.post<AuthTokensResponseDto>('/auth/refresh'),
 
   verifyEmail: (body: VerifyEmailRequestDto) => httpClient.post<void>('/auth/verify-email', body),
 

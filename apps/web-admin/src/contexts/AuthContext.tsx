@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import createContainer from 'constate';
-import type { CompanyMembershipResponseDto, UserResponseDto } from '@shift-tracker/types';
+import type { AuthMembershipDto, UserResponseDto } from '@shift-tracker/types';
 
 /**
  * Raw auth context (frontend TDD §4.2) — state only. All login/signup/logout
@@ -11,12 +11,12 @@ import type { CompanyMembershipResponseDto, UserResponseDto } from '@shift-track
  */
 export interface AuthContextInitialValue {
   initialUser?: UserResponseDto | null;
-  initialMemberships?: CompanyMembershipResponseDto[];
+  initialMemberships?: AuthMembershipDto[];
 }
 
 function useAuthContextValue({ initialUser = null, initialMemberships = [] }: AuthContextInitialValue = {}) {
   const [user, setUser] = useState<UserResponseDto | null>(initialUser);
-  const [memberships, setMemberships] = useState<CompanyMembershipResponseDto[]>(initialMemberships);
+  const [memberships, setMemberships] = useState<AuthMembershipDto[]>(initialMemberships);
   const [isLoading, setIsLoading] = useState(false);
 
   return { user, setUser, memberships, setMemberships, isLoading, setIsLoading };

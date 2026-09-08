@@ -31,7 +31,7 @@ const renderPage = (role: 'OWNER' | null) =>
     <ThemeProvider theme={theme}>
       <MemoryRouter initialEntries={['/companies/c1/team']}>
         <AuthProvider
-          initialUser={{ id: 'u1', email: 'a@b.com', emailVerifiedAt: '2026-01-01', isPlatformAdmin: false, createdAt: '2026-01-01' }}
+          initialUser={{ id: 'u1', email: 'a@b.com', emailVerifiedAt: new Date('2026-01-01'), isPlatformAdmin: false, createdAt: new Date('2026-01-01') }}
           initialMemberships={role ? [{ id: 'm1', companyId: 'c1', role }] : []}
         >
           <Routes>

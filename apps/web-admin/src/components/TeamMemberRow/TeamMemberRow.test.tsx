@@ -5,7 +5,14 @@ import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
 import { TeamMemberRow } from './TeamMemberRow';
 
-const member = { id: 'm1', userId: 'u1', email: 'owner@acme.com', role: 'OWNER' as const, createdAt: '2026-01-01' };
+const member = {
+  id: 'm1',
+  userId: 'u1',
+  companyId: 'c1',
+  email: 'owner@acme.com',
+  role: 'OWNER' as const,
+  createdAt: new Date('2026-01-01'),
+};
 
 const renderWithTheme = (component: React.ReactNode) => render(<ThemeProvider theme={theme}>{component}</ThemeProvider>);
 

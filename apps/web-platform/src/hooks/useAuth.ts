@@ -18,7 +18,7 @@ export function useAuth() {
       try {
         const response = await authService.login(body);
         setAccessToken(response.accessToken);
-        setUser(response.user);
+        setUser(response.user ?? null);
         return response;
       } finally {
         setIsLoading(false);

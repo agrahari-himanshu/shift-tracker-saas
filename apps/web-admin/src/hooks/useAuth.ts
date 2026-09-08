@@ -25,8 +25,8 @@ export function useAuth() {
       try {
         const response = await authService.signup(body);
         setAccessToken(response.accessToken);
-        setUser(response.user);
-        setMemberships(response.memberships);
+        setUser(response.user ?? null);
+        setMemberships(response.memberships ?? []);
         return response;
       } finally {
         setIsLoading(false);
@@ -41,8 +41,8 @@ export function useAuth() {
       try {
         const response = await authService.login(body);
         setAccessToken(response.accessToken);
-        setUser(response.user);
-        setMemberships(response.memberships);
+        setUser(response.user ?? null);
+        setMemberships(response.memberships ?? []);
         return response;
       } finally {
         setIsLoading(false);

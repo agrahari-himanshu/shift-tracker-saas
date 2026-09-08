@@ -1,6 +1,15 @@
 import { Exclude, Expose } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
-import { UserResponseDto } from './auth.types';
+import { UserResponseDto } from './user-response.dto';
+
+/** One row of `CompanyMembership`, joined with the role — the narrow shape actually
+ * returned alongside `user` from signup/login/refresh (not the fuller `MembershipResponseDto`
+ * returned by `GET /companies/:id/members`). */
+export interface AuthMembershipDto {
+  id: string;
+  companyId: string;
+  role: string;
+}
 
 /**
  * Returned from signup/login/refresh. The refresh token itself is never in this body —
@@ -26,5 +35,5 @@ export class AuthTokensResponseDto {
 
   @Expose()
   @ApiProperty({ type: 'array', nullable: true })
-  memberships?: Array<{ id: string; companyId: string; role: string }> | null;
+  memberships?: AuthMembershipDto[] | null;
 }

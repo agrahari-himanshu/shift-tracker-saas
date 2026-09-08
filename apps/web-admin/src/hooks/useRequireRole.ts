@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import type { CompanyMembershipResponseDto } from '@shift-tracker/types';
+import type { AuthMembershipDto } from '@shift-tracker/types';
 import { useAuth } from './useAuth';
 
 /**
@@ -9,7 +9,7 @@ import { useAuth } from './useAuth';
  * roles. OWNER-only this phase (plan §1) — role set will grow once `MANAGER`
  * exercises a `restaurantId`-scoped check in Phase 2.
  */
-export function useRequireRole(requiredRoles: CompanyMembershipResponseDto['role'][]) {
+export function useRequireRole(requiredRoles: AuthMembershipDto['role'][]) {
   const { isAuthenticated, memberships } = useAuth();
   const navigate = useNavigate();
 
