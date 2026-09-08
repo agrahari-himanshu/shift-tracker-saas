@@ -1,5 +1,6 @@
 import { memo } from 'react';
-import { Typography } from '@mui/material';
+import { Link, Typography } from '@mui/material';
+import { Link as RouterLink } from 'react-router';
 import { Button, StatusBadge } from '@shift-tracker/ui';
 import type { PlatformCompanyResponseDto } from '@shift-tracker/types';
 import { Root } from './CompanyRow.styles';
@@ -23,6 +24,9 @@ export const CompanyRow = memo(function CompanyRow({ company, onSuspend, onReins
         {company.ownerEmail}
       </Typography>
       <StatusBadge label={company.status} color={company.status === 'ACTIVE' ? 'success' : 'error'} />
+      <Link component={RouterLink} to={`/companies/${company.id}/feature-flags`} variant="body2">
+        Feature Flags
+      </Link>
       {company.status === 'ACTIVE' ? (
         <Button variant="text" color="error" onClick={() => onSuspend(company.id)}>
           Suspend

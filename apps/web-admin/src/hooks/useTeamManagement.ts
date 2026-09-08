@@ -16,7 +16,7 @@ export function useTeamManagement(companyId: string) {
     setIsLoading(true);
     try {
       const result = await teamService.listMembers(companyId);
-      setMembers(result);
+      setMembers(result.items);
     } finally {
       setIsLoading(false);
     }
