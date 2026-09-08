@@ -1,0 +1,1 @@
+export { RestaurantManagementPage } from './RestaurantManagementPage';
