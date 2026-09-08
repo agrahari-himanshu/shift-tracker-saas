@@ -3,13 +3,20 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
+import { ApiError } from '@shift-tracker/api-client';
 import { TimeLogProvider } from '../../contexts/TimeLogContext';
 import { KioskPunchView } from './KioskPunchView';
 import { timelogsService } from '../../services/timelogsService';
 import { staffIdentityService, StaffIdentityUnavailableError } from '../../services/staffIdentityService';
 
 vi.mock('../../services/timelogsService', () => ({
-  timelogsService: { clockIn: vi.fn(), clockOut: vi.fn(), breakStart: vi.fn(), breakEnd: vi.fn() },
+  timelogsService: {
+    clockIn: vi.fn(),
+    clockOut: vi.fn(),
+    breakStart: vi.fn(),
+    breakEnd: vi.fn(),
+    getCurrentStatus: vi.fn(),
+  },
 }));
 vi.mock('../../services/staffIdentityService', async () => {
   const actual = await vi.importActual<typeof import('../../services/staffIdentityService')>(
@@ -139,6 +146,26 @@ describe('KioskPunchView', () => {
 
     expect(await screen.findByText(/multiple staff share that pin/i)).toBeInTheDocument();
     expect(screen.queryByText(/enter your pin/i)).not.toBeInTheDocument();
+  });
+
+  it('disables the punch action and shows "status unknown" when a 409 resync itself fails', async () => {
+    (staffIdentityService.identifyByPin as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 's1', name: 'Jordan Lee' }]);
+    (timelogsService.clockIn as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new ApiError('This staff member already has an open shift.', 409, 'ALREADY_CLOCKED_IN'),
+    );
+    (timelogsService.getCurrentStatus as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('network down'));
+    const user = userEvent.setup();
+    renderView();
+
+    await typePin(user, '1234');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await screen.findByText('Jordan Lee');
+    await typePin(user, '1234');
+    await user.click(screen.getByRole('button', { name: /clock in/i }));
+
+    expect(await screen.findByText(/status unknown/i)).toBeInTheDocument();
+    await typePin(user, '1234');
+    expect(screen.getByRole('button', { name: /clock in/i })).toBeDisabled();
   });
 
   it('"Not you?" resets back to the PIN-entry screen', async () => {

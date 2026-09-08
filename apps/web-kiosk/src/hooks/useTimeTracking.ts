@@ -6,10 +6,20 @@ import { timelogsService } from '../services/timelogsService';
 import { staffIdentityService, StaffIdentityMatch, StaffIdentityUnavailableError } from '../services/staffIdentityService';
 import type { ClockStatus } from '../components/ClockActionButton';
 
+/** Shown when a punch response resyncs to this status (frontend TDD §10's decided contract). */
+const RESYNCED_STATUS_MESSAGE: Record<ClockStatus, string> = {
+  CLOCKED_OUT: 'Your shift was already ended on another device.',
+  CLOCKED_IN: 'You are already clocked in — press Clock Out to end your shift.',
+  ON_BREAK: 'You are already on break — press End Break when you are ready.',
+};
+
+/** Shown when the resync call itself fails (frontend TDD §10) — never a guessed status. */
+const STATUS_UNKNOWN_MESSAGE = 'Status unknown — ask your manager to confirm.';
+
 /**
- * Derives the kiosk's clock status from the `TimeLogResponseDto` a punch endpoint just
- * returned (backend TDD §13) — the kiosk never needs a separate GET for "current status"
- * because every punch response already carries the row's current shape.
+ * Derives the kiosk's clock status from a `TimeLogResponseDto` — every punch response
+ * carries the row's current shape, so the normal (non-conflict) path never needs a separate
+ * GET. The 409 resync path below is the one exception (frontend TDD §10).
  */
 function deriveStatus(timeLog: TimeLogResponseDto): ClockStatus {
   if (timeLog.clockOutAt) return 'CLOCKED_OUT';
@@ -39,11 +49,15 @@ function errorMessageFor(err: unknown): string {
  * `web-admin` ... and `web-kiosk`" per frontend TDD §4.2's table. Owns:
  *  1. PIN-driven staff identification (`identify`/`selectStaff`) — see
  *     `services/staffIdentityService.ts` for the blocking API gap this half is built against;
- *  2. the four punch round-trips (`submitPunch`/`startBreak`) against `timelogsService`.
+ *  2. the four punch round-trips (`submitPunch`/`startBreak`) against `timelogsService`;
+ *  3. resyncing verified status via `GET /staff/:id/current-status` after a `clock-in` 409
+ *     `ALREADY_CLOCKED_IN` race (frontend TDD §10's decided contract) — never asserting a
+ *     guessed status client-side.
  *
  * No WS subscription is wired here — `apps/api/src/realtime/realtime.module.ts` is still an
  * empty scaffold (backend TDD's own `clockOut` comment), so there is no `timelog.updated`
- * event to subscribe to yet; this hook derives status entirely from each punch's own response.
+ * event to subscribe to yet; this hook derives status entirely from each punch's own response
+ * (or, on a 409, the resync GET's response).
  */
 export function useTimeTracking() {
   const {
@@ -61,6 +75,10 @@ export function useTimeTracking() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [identificationBlocked, setIdentificationBlocked] = useState(false);
+  // Set only when a post-409 resync call itself fails (frontend TDD §10) — distinct from a
+  // normal punch error, since `status` at that point is stale rather than a guess, and a
+  // consumer needs a way to know it can't be trusted for the next action.
+  const [statusUnknown, setStatusUnknown] = useState(false);
 
   const identify = useCallback(
     async (pin: string) => {
@@ -106,6 +124,7 @@ export function useTimeTracking() {
       if (!staffId) return;
       setIsSubmitting(true);
       setError(null);
+      setStatusUnknown(false);
       try {
         const punch =
           status === 'CLOCKED_OUT'
@@ -118,11 +137,21 @@ export function useTimeTracking() {
         setStatus(deriveStatus(timeLog));
       } catch (err) {
         if (err instanceof ApiError && err.errorCode === 'ALREADY_CLOCKED_IN') {
-          // A concurrent clock-in already opened a TimeLog for this staff member — resync the
-          // kiosk's local status (CLOCKED_IN) from that fact rather than a second GET, since no
-          // device-token-gated "get current status" endpoint exists (see the final report).
-          setStatus('CLOCKED_IN');
-          setError('You are already clocked in — press Clock Out to end your shift.');
+          // A concurrent clock-in raced this one — resync verified truth via
+          // `GET /staff/:id/current-status` (frontend TDD §10's decided contract) rather than
+          // asserting a guessed status; the real state could be ON_BREAK, not CLOCKED_IN.
+          try {
+            const resynced = await timelogsService.getCurrentStatus(staffId);
+            setCurrentTimeLog(resynced.timeLog);
+            setStatus(resynced.status);
+            setError(RESYNCED_STATUS_MESSAGE[resynced.status]);
+          } catch {
+            // The resync call itself failed (network unreachable) — a case distinct from the
+            // punch race. Never silently default to CLOCKED_IN or any other guessed value;
+            // leave `status` as-is and surface the failure explicitly instead.
+            setStatusUnknown(true);
+            setError(STATUS_UNKNOWN_MESSAGE);
+          }
         } else {
           setError(errorMessageFor(err));
         }
@@ -159,6 +188,7 @@ export function useTimeTracking() {
     setStaffMatches([]);
     setError(null);
     setIdentificationBlocked(false);
+    setStatusUnknown(false);
   }, [setStaffId, setStaffName, setStatus, setCurrentTimeLog, setStaffMatches]);
 
   const clearError = useCallback(() => setError(null), []);
@@ -172,6 +202,7 @@ export function useTimeTracking() {
     isSubmitting,
     error,
     identificationBlocked,
+    statusUnknown,
     identify,
     selectStaff,
     submitPunch,

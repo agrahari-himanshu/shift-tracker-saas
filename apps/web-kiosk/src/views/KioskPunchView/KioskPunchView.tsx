@@ -39,6 +39,7 @@ export function KioskPunchView() {
     isSubmitting,
     error,
     identificationBlocked,
+    statusUnknown,
     identify,
     submitPunch,
     startBreak,
@@ -102,9 +103,18 @@ export function KioskPunchView() {
       )}
       <PinPad value={pin} maxLength={PIN_LENGTH} disabled={isSubmitting} onDigit={handleDigit} onBackspace={handleBackspace} onClear={handleClear} />
       {error ? <ErrorText variant="body2">{error}</ErrorText> : null}
-      <ClockActionButton status={status} isLoading={isSubmitting} disabled={pin.length !== PIN_LENGTH} onAction={handlePunch} />
+      <ClockActionButton
+        status={status}
+        isLoading={isSubmitting}
+        disabled={statusUnknown || pin.length !== PIN_LENGTH}
+        onAction={handlePunch}
+      />
       {status === 'CLOCKED_IN' ? (
-        <Button variant="outlined" disabled={isSubmitting || pin.length !== PIN_LENGTH} onClick={handleStartBreak}>
+        <Button
+          variant="outlined"
+          disabled={statusUnknown || isSubmitting || pin.length !== PIN_LENGTH}
+          onClick={handleStartBreak}
+        >
           Start Break
         </Button>
       ) : null}

@@ -13,6 +13,7 @@ vi.mock('../services/timelogsService', () => ({
     clockOut: vi.fn(),
     breakStart: vi.fn(),
     breakEnd: vi.fn(),
+    getCurrentStatus: vi.fn(),
   },
 }));
 
@@ -211,10 +212,15 @@ describe('useTimeTracking', () => {
     expect(result.current.error).toBe('Incorrect PIN. Try again.');
   });
 
-  it('submitPunch() recovers to CLOCKED_IN on a 409 ALREADY_CLOCKED_IN race without a second GET', async () => {
+  it('submitPunch() resyncs verified status via GET current-status on a 409 ALREADY_CLOCKED_IN race', async () => {
     (timelogsService.clockIn as ReturnType<typeof vi.fn>).mockRejectedValue(
       new ApiError('This staff member already has an open shift.', 409, 'ALREADY_CLOCKED_IN'),
     );
+    (timelogsService.getCurrentStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      staffId: 's1',
+      status: 'CLOCKED_IN',
+      timeLog: timeLog(),
+    });
     const { result } = renderHook(() => useTimeTracking(), { wrapper });
     act(() => result.current.selectStaff({ id: 's1', name: 'Jordan Lee' }));
 
@@ -222,8 +228,52 @@ describe('useTimeTracking', () => {
       await result.current.submitPunch('1234');
     });
 
+    expect(timelogsService.getCurrentStatus).toHaveBeenCalledWith('s1');
     expect(result.current.status).toBe('CLOCKED_IN');
+    expect(result.current.currentTimeLog?.id).toBe('tl1');
     expect(result.current.error).toMatch(/already clocked in/i);
+    expect(result.current.statusUnknown).toBe(false);
+  });
+
+  it('submitPunch() resyncs to the REAL server status (ON_BREAK) on a 409, not a guessed CLOCKED_IN', async () => {
+    (timelogsService.clockIn as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new ApiError('This staff member already has an open shift.', 409, 'ALREADY_CLOCKED_IN'),
+    );
+    (timelogsService.getCurrentStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      staffId: 's1',
+      status: 'ON_BREAK',
+      timeLog: timeLog({ breakStartAt: '2026-09-08T13:00:00.000Z' }),
+    });
+    const { result } = renderHook(() => useTimeTracking(), { wrapper });
+    act(() => result.current.selectStaff({ id: 's1', name: 'Jordan Lee' }));
+
+    await act(async () => {
+      await result.current.submitPunch('1234');
+    });
+
+    expect(timelogsService.getCurrentStatus).toHaveBeenCalledWith('s1');
+    expect(result.current.status).toBe('ON_BREAK');
+    expect(result.current.statusUnknown).toBe(false);
+  });
+
+  it('submitPunch() falls back to an explicit unknown-status state (never a guess) when the resync call itself fails', async () => {
+    (timelogsService.clockIn as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new ApiError('This staff member already has an open shift.', 409, 'ALREADY_CLOCKED_IN'),
+    );
+    (timelogsService.getCurrentStatus as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('network down'));
+    const { result } = renderHook(() => useTimeTracking(), { wrapper });
+    act(() => result.current.selectStaff({ id: 's1', name: 'Jordan Lee' }));
+    const statusBeforeResync = result.current.status;
+
+    await act(async () => {
+      await result.current.submitPunch('1234');
+    });
+
+    expect(timelogsService.getCurrentStatus).toHaveBeenCalledWith('s1');
+    expect(result.current.statusUnknown).toBe(true);
+    expect(result.current.status).not.toBe('CLOCKED_IN');
+    expect(result.current.status).toBe(statusBeforeResync);
+    expect(result.current.error).toMatch(/status unknown/i);
   });
 
   it('reset() clears the identified staff and returns to CLOCKED_OUT', async () => {
