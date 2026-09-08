@@ -62,7 +62,10 @@ describe('useStaffManagement', () => {
 
   it('deleteStaff() optimistically removes the row, then refetches to confirm', async () => {
     (staffService.listStaff as ReturnType<typeof vi.fn>).mockResolvedValue(staffList);
-    (staffService.deleteStaff as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    let resolveDelete: () => void;
+    (staffService.deleteStaff as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise<void>((resolve) => (resolveDelete = resolve)),
+    );
     const { result } = renderHook(() => useStaffManagement('r1'), { wrapper });
     await waitFor(() => expect(result.current.staffList).toHaveLength(2));
 
@@ -71,11 +74,12 @@ describe('useStaffManagement', () => {
       deletePromise = result.current.deleteStaff('s2');
     });
 
-    // Optimistic removal happens synchronously with the delete call.
+    // Optimistic removal happens before the (still-pending) delete call resolves.
     await waitFor(() => expect(result.current.staffList).toHaveLength(1));
     expect(result.current.staffList.find((s) => s.id === 's2')).toBeUndefined();
 
     await act(async () => {
+      resolveDelete!();
       await deletePromise;
     });
 
