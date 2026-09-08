@@ -2,7 +2,6 @@
   "name": "@shift-tracker/web-admin",
   "version": "0.0.1",
   "private": true,
-  "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "dev": "vite",
