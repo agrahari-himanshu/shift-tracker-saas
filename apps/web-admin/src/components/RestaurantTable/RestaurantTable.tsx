@@ -1,0 +1,48 @@
+import { memo } from 'react';
+import { Button, DataTable, DataTableColumn } from '@shift-tracker/ui';
+import type { RestaurantResponseDto } from '@shift-tracker/types';
+import { RowActions } from './RestaurantTable.styles';
+
+export interface RestaurantTableProps {
+  restaurantList: RestaurantResponseDto[];
+  isLoading: boolean;
+  onEdit: (id: string) => void;
+  onDelete: (id: string) => void;
+}
+
+/**
+ * Pure component (frontend TDD §3) — no context, no fetching. Renders
+ * `restaurantList` via `DataTable` (packages/ui); `isLoading` only decides
+ * which empty-state message to show.
+ */
+export const RestaurantTable = memo(function RestaurantTable({
+  restaurantList,
+  isLoading,
+  onEdit,
+  onDelete,
+}: RestaurantTableProps) {
+  const columns: DataTableColumn<RestaurantResponseDto>[] = [
+    { key: 'name', label: 'Name' },
+    { key: 'address', label: 'Address' },
+    { key: 'timezone', label: 'Timezone' },
+  ];
+
+  return (
+    <DataTable
+      columns={columns}
+      rows={restaurantList}
+      getRowKey={(restaurant) => restaurant.id}
+      emptyMessage={isLoading ? 'Loading…' : 'No restaurants yet.'}
+      renderRowActions={(restaurant) => (
+        <RowActions>
+          <Button variant="text" onClick={() => onEdit(restaurant.id)}>
+            Edit
+          </Button>
+          <Button variant="text" color="error" onClick={() => onDelete(restaurant.id)}>
+            Delete
+          </Button>
+        </RowActions>
+      )}
+    />
+  );
+});
