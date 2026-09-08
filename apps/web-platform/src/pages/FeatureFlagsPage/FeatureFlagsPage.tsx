@@ -1,7 +1,7 @@
 import { useParams } from 'react-router';
-import { AppShell } from '@shift-tracker/ui';
 import { FeatureFlagProvider } from '../../contexts/FeatureFlagContext';
 import { FeatureFlagsView } from '../../views/FeatureFlagsView';
+import { PlatformShellView } from '../../views/PlatformShellView';
 import { useRequirePlatformAdmin } from '../../hooks/useRequirePlatformAdmin';
 
 /** Route: `/companies/:companyId/feature-flags` (US-F2.3). Platform-admin-only. */
@@ -12,10 +12,10 @@ export function FeatureFlagsPage() {
   if (!isAllowed || !companyId) return null;
 
   return (
-    <AppShell>
+    <PlatformShellView>
       <FeatureFlagProvider>
         <FeatureFlagsView companyId={companyId} />
       </FeatureFlagProvider>
-    </AppShell>
+    </PlatformShellView>
   );
 }

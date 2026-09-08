@@ -1,0 +1,61 @@
+import { ReactNode, useCallback, useMemo } from 'react';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router';
+import { AppShell, AppHeader, Button } from '@shift-tracker/ui';
+import type { AppHeaderNavItem } from '@shift-tracker/ui';
+import { useAuth } from '../../hooks/useAuth';
+
+export interface PlatformShellViewProps {
+  children: ReactNode;
+}
+
+/**
+ * Wraps every `web-platform` Page's `AppShell` with the top nav
+ * (`AppHeader`, packages/ui) — analogous to `web-admin`'s `AdminShellView`.
+ * `AppShell`/`AppHeader` stay context-free; router/auth reads happen here,
+ * one layer up (frontend TDD §5).
+ */
+export function PlatformShellView({ children }: PlatformShellViewProps) {
+  const { isAuthenticated, logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const navItems = useMemo<AppHeaderNavItem[]>(
+    () => [{ key: 'companies', label: 'Companies', href: '/', isActive: location.pathname === '/' }],
+    [location.pathname],
+  );
+
+  const renderNavItem = useCallback(
+    (item: AppHeaderNavItem) => (
+      <RouterLink key={item.key} to={item.href} aria-current={item.isActive ? 'page' : undefined}>
+        {item.label}
+      </RouterLink>
+    ),
+    [],
+  );
+
+  const handleLogout = useCallback(() => {
+    logout();
+    navigate('/login', { replace: true });
+  }, [logout, navigate]);
+
+  return (
+    <AppShell
+      header={
+        isAuthenticated ? (
+          <AppHeader
+            title="Shift Tracker Platform"
+            navItems={navItems}
+            renderNavItem={renderNavItem}
+            actions={
+              <Button variant="text" onClick={handleLogout}>
+                Logout
+              </Button>
+            }
+          />
+        ) : undefined
+      }
+    >
+      {children}
+    </AppShell>
+  );
+}

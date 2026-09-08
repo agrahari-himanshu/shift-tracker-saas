@@ -1,6 +1,6 @@
-import { AppShell } from '@shift-tracker/ui';
 import { CompanyProvider } from '../../contexts/CompanyContext';
 import { CompaniesView } from '../../views/CompaniesView';
+import { PlatformShellView } from '../../views/PlatformShellView';
 import { useRequirePlatformAdmin } from '../../hooks/useRequirePlatformAdmin';
 
 /** Route: `/` (US-F2.2). Platform-admin-only route guard. */
@@ -9,10 +9,10 @@ export function CompaniesPage() {
   if (!isAllowed) return null;
 
   return (
-    <AppShell>
+    <PlatformShellView>
       <CompanyProvider>
         <CompaniesView />
       </CompanyProvider>
-    </AppShell>
+    </PlatformShellView>
   );
 }

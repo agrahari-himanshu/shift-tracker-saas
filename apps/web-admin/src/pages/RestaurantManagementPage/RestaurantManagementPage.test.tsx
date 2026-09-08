@@ -55,7 +55,7 @@ describe('RestaurantManagementPage', () => {
 
   it('renders the restaurants view when the user is an OWNER', async () => {
     renderPage('OWNER');
-    expect(await screen.findByText('Restaurants')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Restaurants' })).toBeInTheDocument();
   });
 
   it('redirects to /login when the user is a MANAGER (OWNER-only route guard)', () => {

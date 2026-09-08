@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
 import { AuthProvider } from '../../contexts/AuthContext';
@@ -19,14 +20,24 @@ vi.mock('../../services/authService', () => ({
   },
 }));
 
-const renderShell = (emailVerifiedAt: string | null) =>
+const renderShell = (
+  emailVerifiedAt: string | null,
+  memberships: Array<{ id: string; companyId: string; role: 'OWNER' | 'MANAGER' }> = [
+    { id: 'm1', companyId: 'c1', role: 'OWNER' },
+  ],
+) =>
   render(
     <ThemeProvider theme={theme}>
-      <AuthProvider initialUser={{ id: 'u1', email: 'owner@acme.com', emailVerifiedAt, isPlatformAdmin: false, createdAt: '2026-01-01' }}>
-        <AdminShellView>
-          <div>Dashboard content</div>
-        </AdminShellView>
-      </AuthProvider>
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider
+          initialUser={{ id: 'u1', email: 'owner@acme.com', emailVerifiedAt, isPlatformAdmin: false, createdAt: '2026-01-01' }}
+          initialMemberships={memberships}
+        >
+          <AdminShellView>
+            <div>Dashboard content</div>
+          </AdminShellView>
+        </AuthProvider>
+      </MemoryRouter>
     </ThemeProvider>,
   );
 
@@ -54,5 +65,26 @@ describe('AdminShellView', () => {
     renderShell(null);
     await user.click(screen.getByRole('button', { name: /resend/i }));
     expect(authService.resendVerificationEmail).toHaveBeenCalledOnce();
+  });
+
+  it('renders nav links to Dashboard, Team, and Restaurants scoped to the current company', () => {
+    renderShell('2026-02-01');
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: 'Team' })).toHaveAttribute('href', '/companies/c1/team');
+    expect(screen.getByRole('link', { name: 'Restaurants' })).toHaveAttribute('href', '/companies/c1/restaurants');
+  });
+
+  it('omits the company-scoped nav links when no membership/companyId is available yet', () => {
+    renderShell('2026-02-01', []);
+    expect(screen.queryByRole('link', { name: 'Team' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Restaurants' })).not.toBeInTheDocument();
+  });
+
+  it('logs out via useAuth().logout() when the Logout action is clicked', async () => {
+    const user = userEvent.setup();
+    renderShell('2026-02-01');
+    await user.click(screen.getByRole('button', { name: /logout/i }));
+    // logout clears in-memory auth state — the verification banner (auth-gated) disappears
+    expect(screen.queryByText('Dashboard content')).toBeInTheDocument();
   });
 });

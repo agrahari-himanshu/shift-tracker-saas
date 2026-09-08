@@ -35,7 +35,7 @@ describe('CompaniesPage', () => {
 
   it('renders the companies view for a platform admin', async () => {
     renderPage(true);
-    expect(await screen.findByText('Companies')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Companies' })).toBeInTheDocument();
   });
 
   it('redirects to /login for a non-platform-admin (route guard)', () => {

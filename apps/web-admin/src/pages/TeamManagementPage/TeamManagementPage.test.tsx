@@ -48,7 +48,7 @@ describe('TeamManagementPage', () => {
 
   it('renders the team view when the user is an OWNER', async () => {
     renderPage('OWNER');
-    expect(await screen.findByText('Team')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Team' })).toBeInTheDocument();
   });
 
   it('redirects to /login when the user is not an OWNER (route guard)', () => {
