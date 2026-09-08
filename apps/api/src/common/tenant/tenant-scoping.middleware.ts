@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { getCompanyId } from './tenant-context';
+import { getCompanyId, isBootstrapBypass } from './tenant-context';
 
 // Mirrors TDD §4.1's TENANT_SCOPED_MODELS set exactly.
 const TENANT_SCOPED_MODELS = new Set([
@@ -29,6 +29,19 @@ export function tenantScopingMiddleware(): Prisma.Middleware {
 
     const companyId = getCompanyId();
     if (!companyId) {
+      if (isBootstrapBypass()) {
+        // Narrow, explicitly-named exception (TDD §4.2's 2026-09-08 "SUPERSEDES" revision
+        // note, extended to this JS layer) for the three "discover my own tenant" bootstrap
+        // reads — Invite.tokenHash, DeviceEnrollmentCode.code, Device.id — which run with no
+        // companyId in context by construction (unauthenticated by design). Set ONLY via
+        // `runBootstrapBypass()`, scoped to exactly that one query. Passing through here does
+        // NOT widen visibility: the query remains fully subject to Postgres RLS, gated by a
+        // matching `*_bootstrap_lookup` PERMISSIVE FOR SELECT policy that only ever admits the
+        // single row whose token/code/id equals a session variable set immediately before the
+        // read (see `bootstrapLookup()`). This middleware's own fail-closed throw below still
+        // applies to every other tenant-scoped query in the system.
+        return next(params);
+      }
       throw new Error(
         `Tenant-scoped query on ${params.model} with no companyId in request context`,
       );

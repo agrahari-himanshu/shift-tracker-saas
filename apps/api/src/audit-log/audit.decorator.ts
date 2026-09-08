@@ -19,6 +19,17 @@ export interface AuditMetadata {
   /** Fetch the id of the affected entity from the response body ('response.id' default) or a param. */
   entityIdFrom?: 'response' | 'param';
   entityIdParam?: string;
+  /**
+   * TDD §13.3 — "For `TimeLog` specifically, the interceptor captures the full pre-write row
+   * (not just the diffed fields) into `metadata.before`, since a correction (§8.3) needs the
+   * original punch times recoverable, not just 'something changed.'" Set to the Prisma client
+   * delegate name (e.g. `'timeLog'`) of the model to snapshot; `AuditLogInterceptor` reads the
+   * row by the resolved entity id BEFORE invoking the handler, and includes it verbatim as
+   * `metadata.before` alongside the post-write response as `metadata.after`. Left unset for
+   * every other audited model — none of them have a documented "recover the original values"
+   * requirement, so capturing a full row for all of them would be scope creep, not a fix.
+   */
+  captureBeforeModel?: 'timeLog';
 }
 
 /**

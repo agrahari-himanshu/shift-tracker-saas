@@ -6,6 +6,18 @@ export interface TenantContextValue {
   userId?: string;
   role?: string;
   deviceId?: string;
+  /**
+   * Narrow, explicitly-named exception mirroring TDD §4.2's Postgres-level
+   * `*_bootstrap_lookup` RLS policies, but at the JS `tenantScopingMiddleware` layer
+   * (TDD §4.1). Set ONLY via `runBootstrapBypass()`, scoped to exactly the one "discover my
+   * own tenant" ORM read (Invite.tokenHash / DeviceEnrollmentCode.code / Device.id) that runs
+   * with no `companyId` in context by construction. When true and `companyId` is still
+   * absent, `tenantScopingMiddleware` passes the query through unmodified instead of throwing
+   * or injecting a `companyId` filter — row visibility is still governed exclusively by the
+   * matching Postgres bootstrap policy, never by this flag. Irrelevant once `companyId` is
+   * present, and never set anywhere outside that one read.
+   */
+  bootstrapBypass?: boolean;
 }
 
 /**
@@ -46,4 +58,19 @@ export function setTenantContext(fields: Partial<TenantContextValue>): void {
     // No middleware ran (e.g. a non-HTTP code path) — fall back to establishing a store here.
     tenantContextStorage.enterWith({ ...fields });
   }
+}
+
+export function isBootstrapBypass(): boolean {
+  return tenantContextStorage.getStore()?.bootstrapBypass === true;
+}
+
+/**
+ * Runs `fn` in a *nested* AsyncLocalStorage scope with `bootstrapBypass: true` layered onto
+ * whatever store already exists (never mutating the outer/parent store) — so the exception is
+ * visible only for the duration of `fn`, and never leaks to any query issued after it returns.
+ * See `TenantContextValue.bootstrapBypass`'s doc comment for what this actually gates.
+ */
+export function runBootstrapBypass<T>(fn: () => Promise<T>): Promise<T> {
+  const parent = tenantContextStorage.getStore() ?? {};
+  return tenantContextStorage.run({ ...parent, bootstrapBypass: true }, fn);
 }

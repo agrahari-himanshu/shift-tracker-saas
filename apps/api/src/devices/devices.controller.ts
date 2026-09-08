@@ -113,12 +113,23 @@ export class DevicesController {
    *
    * TDD §8.3/§12 explicitly calls this out as "the one unauthenticated write on Device" and
    * requires it be rate-limited — an unauthenticated write is exactly the shape of endpoint a
-   * brute-force actor targets, since there's no account/session to lock out first. There is no
-   * company/account identity available yet (that's the whole point of this bootstrap), so the
-   * only meaningful scope is the caller's IP address. Limit/window (5 attempts / 60s per IP) is
-   * this implementation's documented default, following the same `throttle:<name>:<scope>`
-   * pattern as `enroll`/`login`/`invite` — flagged in the final report as a
-   * product-owner-confirmable choice, not a TDD-fixed number.
+   * brute-force actor targets, since there's no account/session to lock out first.
+   *
+   * Every other TDD §12 rate limit is tenant/entity-scoped (`throttle:enroll:<restaurantId>`,
+   * `throttle:login:<email>`, `throttle:invite:<companyId>`, ...) — this endpoint would ideally
+   * follow the same shape, but `RedeemEnrollmentCodeRequestDto` carries only the bare 6-digit
+   * `code` (TDD §9's `redeemEnrollmentCode` doc comment: "this unauthenticated endpoint receives
+   * only the bare code value with no restaurant/company hint"). Discovering which
+   * restaurant/company the code belongs to requires the DB lookup itself, so there is no
+   * entity id available at the guard layer to scope a `throttle:device-redeem:<restaurantId>`
+   * key against without doing the lookup unconditionally first (defeating the point of
+   * rate-limiting it). The caller's IP is genuinely the only pre-lookup scope available here,
+   * so it's kept — layered with a second, coarser, IP-independent global cap so a
+   * distributed/many-IP attack against the whole 6-digit code space is still bounded, which a
+   * purely per-IP limit alone would not catch. Both limit/window pairs (5/60s per IP, 50/60s
+   * global) are this implementation's documented defaults, following the same
+   * `throttle:<name>:<scope>` pattern as `enroll`/`login`/`invite` — flagged in the final report
+   * as a product-owner-confirmable choice, not TDD-fixed numbers.
    */
   @Post('redeem')
   @HttpCode(HttpStatus.CREATED)
@@ -128,6 +139,7 @@ export class DevicesController {
     @Req() req: Request,
   ): Promise<DeviceRedeemResponseDto> {
     await this.rateLimiter.assertWithinLimit('device-redeem', req.ip ?? 'unknown', 5, 60);
+    await this.rateLimiter.assertWithinLimit('device-redeem-global', 'global', 50, 60);
 
     const result = await this.devicesService.redeemEnrollmentCode(body.code);
     return plainToInstance(DeviceRedeemResponseDto, result, { excludeExtraneousValues: true });

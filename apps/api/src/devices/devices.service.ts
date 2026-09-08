@@ -1,6 +1,7 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { DEVICE_JWT_SERVICE } from './device-jwt.token';
 import { Prisma } from '@prisma/client';
 import { randomBytes, randomInt, randomUUID, createHash } from 'node:crypto';
 import {
@@ -12,6 +13,7 @@ import {
   CompanySuspendedException,
 } from '@shift-tracker/exceptions';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { bootstrapLookup } from '../common/prisma/bootstrap-lookup';
 import { tenantContextStorage } from '../common/tenant/tenant-context';
 import { FeatureFlagService } from '../feature-flags/feature-flag.service';
 
@@ -62,22 +64,26 @@ function generateSixDigitCode(): string {
  * the device-trust flow is bootstrapping company/restaurant identity FROM an opaque credential
  * (an enrollment code, or a device JWT) rather than from an authenticated session. `Device` and
  * `DeviceEnrollmentCode` are both in `TENANT_SCOPED_MODELS` (TDD §4.1) and RLS-protected (§4.2).
- * `redeemEnrollmentCode`'s bootstrap lookup on `DeviceEnrollmentCode` uses the ordinary ORM,
- * preceded by a `set_config('app.bootstrap_enrollment_code', ...)` session-variable step that
- * admits exactly the one matching row under a narrowly-scoped second RLS policy (§4.2's
- * 2026-09-08 "SUPERSEDES" revision note — raw SQL is NOT an RLS bypass from the non-`BYPASSRLS`
- * role, so the fix is a DB-level policy, not a client-API detour). `verifyDeviceToken`'s lookup
- * on `Device` by `deviceId` still uses raw SQL directly (out of scope for that revision note,
- * which covers only `Invite`/`DeviceEnrollmentCode`). Once company/restaurant identity is
- * established from a verified row (never from client input), any *subsequent* write for an
- * authenticated flow (e.g. `generateEnrollmentCode`, `revokeDevice`) uses the ordinary ORM under
- * the tenant context `TenantGuard` already set up.
+ * `redeemEnrollmentCode`'s bootstrap lookup on `DeviceEnrollmentCode`, and
+ * `verifyDeviceToken`/`mintDeviceToken`'s shared lookup on `Device` (`bootstrapFindDeviceById`),
+ * both use the shared `bootstrapLookup()` helper: a plain ORM `findFirst`, preceded by a
+ * `set_config(...)` session-variable step that admits exactly the one matching row under a
+ * narrowly-scoped second RLS policy (§4.2's 2026-09-08 "SUPERSEDES" revision note — raw SQL is
+ * NOT an RLS bypass from the non-`BYPASSRLS` role, so the fix is a DB-level policy plus a
+ * matching narrow bypass of the JS `tenantScopingMiddleware`, not a client-API detour). Once
+ * company/restaurant identity is established from a verified row (never from client input), any
+ * *subsequent* write for an authenticated flow (e.g. `generateEnrollmentCode`, `revokeDevice`)
+ * uses the ordinary ORM under the tenant context `TenantGuard` already set up.
  */
 @Injectable()
 export class DevicesService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwtService: JwtService,
+    // Explicit `DEVICE_JWT_SERVICE` token (not the ambient `JwtService` class token) — see
+    // `device-jwt.token.ts`'s doc comment for why relying on the bare class token is unsafe
+    // once a consumer imports both `AuthModule` (which exports its own access-token-secret
+    // `JwtModule`) and `DevicesModule` side by side.
+    @Inject(DEVICE_JWT_SERVICE) private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly featureFlagService: FeatureFlagService,
   ) {}
@@ -121,14 +127,17 @@ export class DevicesService {
    * Per §4.2's 2026-09-08 "SUPERSEDES" revision note, raw SQL is NOT an RLS bypass from the
    * non-`BYPASSRLS` `shift_tracker_app` role — a `$queryRaw` bootstrap read is subject to the
    * identical policy as the ORM call it was meant to route around, and returns zero rows
-   * pre-auth exactly like the ORM call would. The actual fix is a second, narrowly-scoped
-   * PERMISSIVE FOR SELECT policy on `DeviceEnrollmentCode` (migration
-   * `20260908151830_add_rls_bootstrap_lookup_policies`) gated on the
-   * `app.bootstrap_enrollment_code` session variable — set here via `set_config(..., true)`
-   * (the parameterized equivalent of `SET LOCAL`, batched with the read in the same transaction
-   * so the setting is visible to it) to the exact code being looked up, immediately before this
-   * one ORM read. That policy only ever admits rows whose `code` matches — it never widens
-   * visibility beyond this bootstrap lookup.
+   * pre-auth exactly like the ORM call would. The corrected fix is the shared
+   * `bootstrapLookup()` helper: a plain ORM `findFirst`, preceded by
+   * `set_config('app.bootstrap_enrollment_code', ..., true)` (the parameterized equivalent of
+   * `SET LOCAL`, batched with the read in the same transaction so the setting is visible to
+   * it), admitted by a second, narrowly-scoped PERMISSIVE FOR SELECT policy on
+   * `DeviceEnrollmentCode` (migration `20260908151830_add_rls_bootstrap_lookup_policies`) that
+   * only ever admits rows whose `code` matches — it never widens visibility beyond this
+   * bootstrap lookup. `bootstrapLookup()` also steps around the JS `tenantScopingMiddleware`
+   * (TDD §4.1) for this one query only (see `runBootstrapBypass()`), since that middleware
+   * would otherwise throw on any tenant-scoped ORM read with no `companyId` in context —
+   * independent of, and evaluated before, Postgres ever sees the query.
    *
    * NOTE: the code's uniqueness is enforced only per-restaurant-while-unconsumed (the hand-
    * edited partial index), but this unauthenticated endpoint receives only the bare `code`
@@ -141,25 +150,21 @@ export class DevicesService {
   async redeemEnrollmentCode(
     rawCode: string,
   ): Promise<{ id: string; companyId: string; restaurantId: string; deviceToken: string }> {
-    // NOTE: this must be `$queryRaw`, not the `prisma.deviceEnrollmentCode` ORM delegate — the
-    // delegate also passes through `tenantScopingMiddleware` (an app-level, JS-only guard that
-    // throws unconditionally when there's no companyId in AsyncLocalStorage context, independent
-    // of and in addition to Postgres RLS). Raw queries bypass that JS middleware entirely while
-    // remaining fully subject to RLS, which is what the `set_config` call + the new
-    // `enrollment_bootstrap_lookup` policy are actually gating.
-    const [, rows] = await this.prisma.$transaction([
-      this.prisma.$executeRaw`SELECT set_config('app.bootstrap_enrollment_code', ${rawCode}, true)`,
-      this.prisma.$queryRaw<
-        Array<{
-          id: string;
-          restaurantId: string;
-          companyId: string;
-          consumedAt: Date | null;
-          expiresAt: Date;
-        }>
-      >`SELECT "id", "restaurantId", "companyId", "consumedAt", "expiresAt" FROM "DeviceEnrollmentCode" WHERE "code" = ${rawCode} ORDER BY "createdAt" DESC LIMIT 1`,
-    ]);
-    const row = rows[0];
+    // Plain ORM read via the shared `bootstrapLookup()` helper — see this method's doc comment
+    // and `bootstrap-lookup.ts` for why this is safe (RLS-gated by the DB-level
+    // `enrollment_bootstrap_lookup` policy) and necessary (a narrow bypass of the JS
+    // `tenantScopingMiddleware`, which would otherwise throw pre-emptively).
+    const row = await bootstrapLookup(
+      this.prisma,
+      'app.bootstrap_enrollment_code',
+      rawCode,
+      () =>
+        this.prisma.deviceEnrollmentCode.findFirst({
+          where: { code: rawCode },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, restaurantId: true, companyId: true, consumedAt: true, expiresAt: true },
+        }),
+    );
     if (!row) {
       throw new EnrollmentCodeInvalidException();
     }
@@ -225,18 +230,12 @@ export class DevicesService {
 
   /**
    * TDD §9 — mints a device JWT for an already-persisted Device row. Public per this phase's
-   * spec; looks the row up by id via raw SQL for the same "no ambient tenant context can be
-   * assumed" reason as `verifyDeviceToken` (a caller minting a fresh token after re-enrollment
-   * may not be inside an authenticated request either).
+   * spec; looks the row up by id via the shared bootstrap lookup for the same "no ambient
+   * tenant context can be assumed" reason as `verifyDeviceToken` (a caller minting a fresh
+   * token after re-enrollment may not be inside an authenticated request either).
    */
   async mintDeviceToken(deviceId: string): Promise<string> {
-    const rows = await this.prisma.$queryRaw<DeviceRow[]>`
-      SELECT "id", "restaurantId", "companyId", "currentTokenId", "revokedAt"
-      FROM "Device"
-      WHERE "id" = ${deviceId}
-      LIMIT 1
-    `;
-    const device = rows[0];
+    const device = await this.bootstrapFindDeviceById(deviceId);
     if (!device) {
       throw new InvalidDeviceTokenException();
     }
@@ -288,7 +287,10 @@ export class DevicesService {
    * TDD §9/FDD §7.3 step 4 — "Every punch endpoint verifies the device token's signature AND
    * that its deviceId matches a non-revoked Device row server-side" — signature validity alone
    * is never sufficient. UNAUTHENTICATED by construction (this IS the authentication), so the
-   * DB lookup is raw SQL for the same reason as `redeemEnrollmentCode`.
+   * DB lookup goes through the shared `bootstrapLookup()` helper for the same reason as
+   * `redeemEnrollmentCode`, and hits the exact same RLS bootstrap problem `redeemEnrollmentCode`
+   * already solves for `DeviceEnrollmentCode` — see `bootstrapFindDeviceById`'s doc comment
+   * (migration `20260908200000_add_device_rls_bootstrap_lookup_policy`).
    */
   async verifyDeviceToken(token: string): Promise<VerifiedDevice> {
     let payload: DeviceTokenPayload;
@@ -300,13 +302,7 @@ export class DevicesService {
       throw new InvalidDeviceTokenException();
     }
 
-    const rows = await this.prisma.$queryRaw<DeviceRow[]>`
-      SELECT "id", "restaurantId", "companyId", "currentTokenId", "revokedAt"
-      FROM "Device"
-      WHERE "id" = ${payload.deviceId}
-      LIMIT 1
-    `;
-    const device = rows[0];
+    const device = await this.bootstrapFindDeviceById(payload.deviceId);
     if (!device || device.restaurantId !== payload.restaurantId) {
       throw new InvalidDeviceTokenException();
     }
@@ -320,5 +316,35 @@ export class DevicesService {
     }
 
     return { id: device.id, restaurantId: device.restaurantId, companyId: device.companyId };
+  }
+
+  /**
+   * Pre-auth `Device` lookup by id shared by `verifyDeviceToken`/`mintDeviceToken` — no company
+   * context exists yet in either caller (that's the whole point). `Device` has been
+   * RLS-protected since `20260907180130_add_rls_policies` requiring
+   * `"companyId" = current_setting('app.current_company_id', true)`; without setting anything
+   * first, a plain read is invisible under RLS (masked in dev/test by a pooled connection's
+   * residual session variable from a prior, unrelated request — see migration
+   * `20260908200000_add_device_rls_bootstrap_lookup_policy`'s doc comment for the full story).
+   *
+   * Per TDD §4.2's 2026-09-08 "SUPERSEDES" revision note, this goes through the shared
+   * `bootstrapLookup()` helper: a plain ORM `findFirst` (never `$queryRaw` — raw SQL is not an
+   * RLS bypass from the non-`BYPASSRLS` role), preceded by
+   * `set_config('app.bootstrap_device_id', ...)` batched into the same `$transaction` as the
+   * read, admitted by the narrowly-scoped `device_bootstrap_lookup` PERMISSIVE policy that only
+   * ever exposes the one row whose `id` matches. `bootstrapLookup()` also steps around the JS
+   * `tenantScopingMiddleware` (TDD §4.1) for this one query only — see `runBootstrapBypass()`.
+   */
+  private async bootstrapFindDeviceById(deviceId: string): Promise<DeviceRow | null> {
+    return bootstrapLookup(
+      this.prisma,
+      'app.bootstrap_device_id',
+      deviceId,
+      () =>
+        this.prisma.device.findFirst({
+          where: { id: deviceId },
+          select: { id: true, restaurantId: true, companyId: true, currentTokenId: true, revokedAt: true },
+        }),
+    );
   }
 }

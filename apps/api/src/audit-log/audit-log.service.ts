@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma, AuditLog } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 
 export interface RecordAuditLogInput {
@@ -25,7 +26,19 @@ export class AuditLogService {
   constructor(private readonly prisma: PrismaService) {}
 
   async record(input: RecordAuditLogInput): Promise<void> {
-    await this.prisma.auditLog.create({
+    await this.buildRecordOp(input);
+  }
+
+  /**
+   * Same write as `record()`, but returns the un-awaited `PrismaPromise` instead of executing
+   * it — for callers that need to batch it into an array-form `$transaction` alongside the
+   * write it's auditing (e.g. `AbandonedShiftProcessor`'s auto-close/alert-scan jobs, TDD §13.3
+   * "every write... goes through" + "a crash between them can't leave an un-audited
+   * payroll-affecting write" — a `TimeLog` update and its `AuditLog` row must commit or fail
+   * together, not as two separately-awaited statements).
+   */
+  buildRecordOp(input: RecordAuditLogInput): Prisma.PrismaPromise<AuditLog> {
+    return this.prisma.auditLog.create({
       data: {
         companyId: input.companyId,
         restaurantId: input.restaurantId ?? null,

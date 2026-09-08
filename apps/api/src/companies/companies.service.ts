@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import * as bcrypt from 'bcrypt';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { bootstrapLookup } from '../common/prisma/bootstrap-lookup';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CompanySuspendedException, InviteExpiredOrConsumedException, LastOwnerCannotBeRemovedException } from '@shift-tracker/exceptions';
 import { tenantContextStorage } from '../common/tenant/tenant-context';
@@ -96,40 +97,41 @@ export class CompaniesService {
    * (per §4.2's 2026-09-08 "SUPERSEDES" revision note) raw SQL is NOT an RLS bypass from the
    * non-`BYPASSRLS` `shift_tracker_app` role: a `$queryRaw` bootstrap read is subject to the
    * identical RLS policy as the ORM delegate it was meant to route around, and returns zero
-   * rows pre-auth exactly like the ORM call would. The actual fix is a second, narrowly-scoped
-   * PERMISSIVE FOR SELECT policy on `Invite` (migration `20260908151830_add_rls_bootstrap_lookup_policies`)
-   * gated on the `app.bootstrap_invite_token_hash` session variable — set here via
-   * `set_config(..., true)` (the parameterized equivalent of `SET LOCAL`, batched with the read
-   * in the same transaction so the setting is visible to it) to the exact token hash being
-   * looked up, immediately before this one ORM read. That policy only ever admits the single
-   * row whose `tokenHash` matches — it never widens visibility beyond this bootstrap lookup.
-   * Every subsequent write in this method runs inside `tenantContextStorage.run`, re-establishing
-   * normal fail-closed `app.current_company_id`-scoped RLS for everything after.
+   * rows pre-auth exactly like the ORM call would. The corrected fix is the shared
+   * `bootstrapLookup()` helper: a plain ORM `findFirst`, preceded by
+   * `set_config('app.bootstrap_invite_token_hash', ..., true)` (the parameterized equivalent of
+   * `SET LOCAL`, batched with the read in the same transaction so the setting is visible to
+   * it), admitted by a second, narrowly-scoped PERMISSIVE FOR SELECT policy on `Invite`
+   * (migration `20260908151830_add_rls_bootstrap_lookup_policies`) that only ever admits the
+   * single row whose `tokenHash` matches — it never widens visibility beyond this bootstrap
+   * lookup. `bootstrapLookup()` also steps around the JS `tenantScopingMiddleware` (TDD §4.1)
+   * for this one query only (see `runBootstrapBypass()`), since that middleware would otherwise
+   * throw on any tenant-scoped ORM read with no `companyId` in context — independent of, and
+   * evaluated before, Postgres ever sees the query. Every subsequent write in this method runs
+   * inside `tenantContextStorage.run`, re-establishing normal fail-closed
+   * `app.current_company_id`-scoped RLS for everything after.
    */
   async acceptInvite(rawToken: string, password?: string) {
     const tokenHash = hashToken(rawToken);
 
-    // NOTE: this must be `$queryRaw`, not the `prisma.invite` ORM delegate — the delegate
-    // also passes through `tenantScopingMiddleware` (an app-level, JS-only guard that throws
-    // unconditionally when there's no companyId in AsyncLocalStorage context, independent of
-    // and in addition to Postgres RLS). Raw queries bypass that JS middleware entirely while
-    // remaining fully subject to RLS, which is what the `set_config` call + the new
-    // `invite_bootstrap_lookup` policy are actually gating.
-    const [, rows] = await this.prisma.$transaction([
-      this.prisma.$executeRaw`SELECT set_config('app.bootstrap_invite_token_hash', ${tokenHash}, true)`,
-      this.prisma.$queryRaw<
-        Array<{
-          id: string;
-          companyId: string;
-          restaurantId: string | null;
-          invitedEmail: string;
-          role: 'OWNER' | 'MANAGER';
-          consumedAt: Date | null;
-          expiresAt: Date;
-        }>
-      >`SELECT "id", "companyId", "restaurantId", "invitedEmail", "role", "consumedAt", "expiresAt" FROM "Invite" WHERE "tokenHash" = ${tokenHash} LIMIT 1`,
-    ]);
-    const invite = rows[0];
+    const invite = await bootstrapLookup(
+      this.prisma,
+      'app.bootstrap_invite_token_hash',
+      tokenHash,
+      () =>
+        this.prisma.invite.findFirst({
+          where: { tokenHash },
+          select: {
+            id: true,
+            companyId: true,
+            restaurantId: true,
+            invitedEmail: true,
+            role: true,
+            consumedAt: true,
+            expiresAt: true,
+          },
+        }),
+    );
 
     if (!invite || invite.consumedAt || invite.expiresAt < new Date()) {
       throw new InviteExpiredOrConsumedException();
