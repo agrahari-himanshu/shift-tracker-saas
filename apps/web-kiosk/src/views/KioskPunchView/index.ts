@@ -1,0 +1,1 @@
+export { KioskPunchView } from './KioskPunchView';

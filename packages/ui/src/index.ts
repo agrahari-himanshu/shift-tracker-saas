@@ -69,3 +69,6 @@ export { useFormValidationState } from './hooks/useFormValidationState';
 
 export { useCountdown } from './hooks/useCountdown';
 export type { UseCountdownReturn } from './hooks/useCountdown';
+
+export { useElapsedTime } from './hooks/useElapsedTime';
+export type { UseElapsedTimeReturn } from './hooks/useElapsedTime';
