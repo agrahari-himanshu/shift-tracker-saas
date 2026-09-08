@@ -1,5 +1,4 @@
 import { memo } from 'react';
-import { ButtonBase } from '@mui/material';
 import { DescriptionText, Root, TitleText } from './DashboardNavCard.styles';
 
 export interface DashboardNavCardProps {
@@ -14,9 +13,9 @@ export interface DashboardNavCardProps {
  */
 export const DashboardNavCard = memo(function DashboardNavCard({ title, description, onNavigate }: DashboardNavCardProps) {
   return (
-    <ButtonBase component={Root} onClick={onNavigate} focusRipple>
+    <Root onClick={onNavigate} focusRipple>
       <TitleText variant="body1">{title}</TitleText>
       <DescriptionText variant="body2">{description}</DescriptionText>
-    </ButtonBase>
+    </Root>
   );
 });

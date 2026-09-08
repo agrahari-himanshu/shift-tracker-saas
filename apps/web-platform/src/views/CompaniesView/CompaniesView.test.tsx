@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
+import { MemoryRouter } from 'react-router';
 import { theme } from '@shift-tracker/ui';
 import { CompanyProvider } from '../../contexts/CompanyContext';
 import { CompaniesView } from './CompaniesView';
@@ -23,9 +24,11 @@ const companies = [
 const renderView = () =>
   render(
     <ThemeProvider theme={theme}>
-      <CompanyProvider>
-        <CompaniesView />
-      </CompanyProvider>
+      <MemoryRouter>
+        <CompanyProvider>
+          <CompaniesView />
+        </CompanyProvider>
+      </MemoryRouter>
     </ThemeProvider>,
   );
 

@@ -1,6 +1,6 @@
 import { ReactNode, useCallback, useMemo } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router';
-import { AppShell, AppHeader, Button } from '@shift-tracker/ui';
+import { AppShell, AppHeader, Button, NavLinkItem } from '@shift-tracker/ui';
 import type { AppHeaderNavItem } from '@shift-tracker/ui';
 import { useAuth } from '../../hooks/useAuth';
 
@@ -26,9 +26,15 @@ export function PlatformShellView({ children }: PlatformShellViewProps) {
 
   const renderNavItem = useCallback(
     (item: AppHeaderNavItem) => (
-      <RouterLink key={item.key} to={item.href} aria-current={item.isActive ? 'page' : undefined}>
+      <NavLinkItem
+        key={item.key}
+        component={RouterLink}
+        to={item.href}
+        $isActive={item.isActive}
+        aria-current={item.isActive ? 'page' : undefined}
+      >
         {item.label}
-      </RouterLink>
+      </NavLinkItem>
     ),
     [],
   );

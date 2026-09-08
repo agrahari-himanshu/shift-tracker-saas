@@ -20,6 +20,8 @@ const members = [
   { id: 'm2', userId: 'u2', email: 'owner2@acme.com', role: 'OWNER' as const, createdAt: '2026-01-02' },
 ];
 
+const envelope = (items: typeof members) => ({ items, total: items.length, page: 1, pageSize: 20 });
+
 const renderView = () =>
   render(
     <ThemeProvider theme={theme}>
@@ -33,7 +35,7 @@ describe('TeamManagementView', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('renders a row per fetched member', async () => {
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(members);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope(members));
     renderView();
     expect(await screen.findByText('owner1@acme.com')).toBeInTheDocument();
     expect(screen.getByText('owner2@acme.com')).toBeInTheDocument();
@@ -41,7 +43,7 @@ describe('TeamManagementView', () => {
 
   it('opens the InviteFormDialog when "Invite" is clicked, narrowed to email only', async () => {
     const user = userEvent.setup();
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(members);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope(members));
     renderView();
     await screen.findByText('owner1@acme.com');
 
@@ -52,7 +54,7 @@ describe('TeamManagementView', () => {
 
   it('revoking a member opens a ConfirmDialog, then calls the service on confirm', async () => {
     const user = userEvent.setup();
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(members);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope(members));
     (teamService.revokeMember as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
     renderView();
     await screen.findByText('owner2@acme.com');
@@ -67,7 +69,7 @@ describe('TeamManagementView', () => {
   });
 
   it('hides the revoke action for the sole remaining owner', async () => {
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue([members[0]]);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope([members[0]]));
     renderView();
     await screen.findByText('owner1@acme.com');
     expect(screen.queryByRole('button', { name: /revoke/i })).not.toBeInTheDocument();

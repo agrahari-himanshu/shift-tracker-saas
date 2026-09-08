@@ -2,13 +2,19 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
+import { MemoryRouter } from 'react-router';
 import { theme } from '@shift-tracker/ui';
 import { CompanyRow } from './CompanyRow';
 
 const activeCompany = { id: 'c1', name: 'Acme', slug: 'acme', status: 'ACTIVE' as const, planStatus: 'ACTIVE' as const, ownerUserId: 'u1', ownerEmail: 'owner@acme.com', createdAt: new Date('2026-01-01') };
 const suspendedCompany = { ...activeCompany, id: 'c2', status: 'SUSPENDED' as const };
 
-const renderWithTheme = (component: React.ReactNode) => render(<ThemeProvider theme={theme}>{component}</ThemeProvider>);
+const renderWithTheme = (component: React.ReactNode) =>
+  render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter>{component}</MemoryRouter>
+    </ThemeProvider>,
+  );
 
 describe('CompanyRow', () => {
   it('renders the company name, owner email, and status', () => {

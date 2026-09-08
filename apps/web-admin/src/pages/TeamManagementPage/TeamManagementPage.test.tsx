@@ -20,7 +20,7 @@ vi.mock('../../services/authService', () => ({
 
 vi.mock('../../services/teamService', () => ({
   teamService: {
-    listMembers: vi.fn().mockResolvedValue([]),
+    listMembers: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
     invite: vi.fn(),
     revokeMember: vi.fn(),
   },

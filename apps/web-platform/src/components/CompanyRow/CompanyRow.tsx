@@ -3,7 +3,7 @@ import { Link, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router';
 import { Button, StatusBadge } from '@shift-tracker/ui';
 import type { PlatformCompanyResponseDto } from '@shift-tracker/types';
-import { Root } from './CompanyRow.styles';
+import { ActionsGroup, CompanyName, IdentityGroup, NameStack, Root } from './CompanyRow.styles';
 
 export interface CompanyRowProps {
   company: PlatformCompanyResponseDto;
@@ -19,23 +19,29 @@ export interface CompanyRowProps {
 export const CompanyRow = memo(function CompanyRow({ company, onSuspend, onReinstate }: CompanyRowProps) {
   return (
     <Root>
-      <Typography variant="body2">{company.name}</Typography>
-      <Typography variant="caption" color="text.secondary">
-        {company.ownerEmail}
-      </Typography>
-      <StatusBadge label={company.status} color={company.status === 'ACTIVE' ? 'success' : 'error'} />
-      <Link component={RouterLink} to={`/companies/${company.id}/feature-flags`} variant="body2">
-        Feature Flags
-      </Link>
-      {company.status === 'ACTIVE' ? (
-        <Button variant="text" color="error" onClick={() => onSuspend(company.id)}>
-          Suspend
-        </Button>
-      ) : (
-        <Button variant="text" color="primary" onClick={() => onReinstate(company.id)}>
-          Reinstate
-        </Button>
-      )}
+      <IdentityGroup>
+        <NameStack>
+          <CompanyName variant="body2">{company.name}</CompanyName>
+          <Typography variant="caption" color="text.secondary">
+            {company.ownerEmail}
+          </Typography>
+        </NameStack>
+        <StatusBadge label={company.status} color={company.status === 'ACTIVE' ? 'success' : 'error'} />
+      </IdentityGroup>
+      <ActionsGroup>
+        <Link component={RouterLink} to={`/companies/${company.id}/feature-flags`} variant="body2">
+          Feature Flags
+        </Link>
+        {company.status === 'ACTIVE' ? (
+          <Button variant="text" color="error" onClick={() => onSuspend(company.id)}>
+            Suspend
+          </Button>
+        ) : (
+          <Button variant="text" color="primary" onClick={() => onReinstate(company.id)}>
+            Reinstate
+          </Button>
+        )}
+      </ActionsGroup>
     </Root>
   );
 });

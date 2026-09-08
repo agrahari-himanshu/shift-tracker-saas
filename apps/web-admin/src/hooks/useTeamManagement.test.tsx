@@ -20,11 +20,13 @@ const members = [
   { id: 'm2', userId: 'u2', email: 'owner2@acme.com', role: 'OWNER' as const, createdAt: '2026-01-02' },
 ];
 
+const envelope = (items: typeof members) => ({ items, total: items.length, page: 1, pageSize: 20 });
+
 describe('useTeamManagement', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('fetches members on mount', async () => {
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(members);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope(members));
     const { result } = renderHook(() => useTeamManagement('c1'), { wrapper });
 
     await waitFor(() => expect(result.current.members).toHaveLength(2));
@@ -32,7 +34,7 @@ describe('useTeamManagement', () => {
   });
 
   it('invite() calls the service and refetches members', async () => {
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(members);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope(members));
     (teamService.invite as ReturnType<typeof vi.fn>).mockResolvedValue({});
     const { result } = renderHook(() => useTeamManagement('c1'), { wrapper });
     await waitFor(() => expect(result.current.members).toHaveLength(2));
@@ -46,7 +48,7 @@ describe('useTeamManagement', () => {
   });
 
   it('revoke() calls the service and refetches members', async () => {
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(members);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope(members));
     (teamService.revokeMember as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
     const { result } = renderHook(() => useTeamManagement('c1'), { wrapper });
     await waitFor(() => expect(result.current.members).toHaveLength(2));
@@ -60,7 +62,7 @@ describe('useTeamManagement', () => {
   });
 
   it('canRevoke(id) is false for the sole remaining OWNER (TDD §6.5 last-owner guard)', async () => {
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue([members[0]]);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope([members[0]]));
     const { result } = renderHook(() => useTeamManagement('c1'), { wrapper });
     await waitFor(() => expect(result.current.members).toHaveLength(1));
 
@@ -68,7 +70,7 @@ describe('useTeamManagement', () => {
   });
 
   it('canRevoke(id) is true when more than one OWNER exists', async () => {
-    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(members);
+    (teamService.listMembers as ReturnType<typeof vi.fn>).mockResolvedValue(envelope(members));
     const { result } = renderHook(() => useTeamManagement('c1'), { wrapper });
     await waitFor(() => expect(result.current.members).toHaveLength(2));
 

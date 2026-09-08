@@ -14,7 +14,7 @@ export type { IconButtonProps } from './components/IconButton';
 export { AppShell } from './components/AppShell';
 export type { AppShellProps } from './components/AppShell';
 
-export { AppHeader } from './components/AppHeader';
+export { AppHeader, NavLinkItem } from './components/AppHeader';
 export type { AppHeaderProps, AppHeaderNavItem } from './components/AppHeader';
 
 export { TextField } from './components/TextField';

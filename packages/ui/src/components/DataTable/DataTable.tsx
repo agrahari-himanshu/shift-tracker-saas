@@ -1,15 +1,7 @@
 import { ReactNode, memo } from 'react';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Typography,
-} from '@mui/material';
+import { Table, TableBody, TableHead, Typography } from '@mui/material';
 import { Button } from '../Button';
-import { EmptyStateRoot, SortLabel, PaginationRoot } from './DataTable.styles';
+import { BodyCell, BodyRow, EmptyStateRoot, HeaderCell, HeaderRow, PaginationRoot, SortLabel, TableWrap } from './DataTable.styles';
 import type { SortState } from '../../hooks/useSortableColumns';
 
 export interface DataTableColumn<T> {
@@ -65,13 +57,13 @@ export const DataTable = memo(function DataTable<T>({
   }
 
   return (
-    <TableContainer>
+    <TableWrap>
       <Table>
         <TableHead>
-          <TableRow>
+          <HeaderRow>
             {columns.map((column) =>
               column.sortable && onSortChange ? (
-                <TableCell key={column.key}>
+                <HeaderCell key={column.key}>
                   <SortLabel
                     active={sortState?.key === column.key}
                     direction={sortState?.key === column.key ? sortState.direction : 'asc'}
@@ -79,24 +71,24 @@ export const DataTable = memo(function DataTable<T>({
                   >
                     {column.label}
                   </SortLabel>
-                </TableCell>
+                </HeaderCell>
               ) : (
-                <TableCell key={column.key}>{column.label}</TableCell>
+                <HeaderCell key={column.key}>{column.label}</HeaderCell>
               ),
             )}
-            {renderRowActions ? <TableCell align="right">Actions</TableCell> : null}
-          </TableRow>
+            {renderRowActions ? <HeaderCell align="right">Actions</HeaderCell> : null}
+          </HeaderRow>
         </TableHead>
         <TableBody>
           {rows.map((row) => (
-            <TableRow key={getRowKey(row)}>
+            <BodyRow key={getRowKey(row)}>
               {columns.map((column) => (
-                <TableCell key={column.key}>
+                <BodyCell key={column.key}>
                   {column.render ? column.render(row) : String(row[column.key] ?? '')}
-                </TableCell>
+                </BodyCell>
               ))}
-              {renderRowActions ? <TableCell align="right">{renderRowActions(row)}</TableCell> : null}
-            </TableRow>
+              {renderRowActions ? <BodyCell align="right">{renderRowActions(row)}</BodyCell> : null}
+            </BodyRow>
           ))}
         </TableBody>
       </Table>
@@ -113,6 +105,6 @@ export const DataTable = memo(function DataTable<T>({
           </Button>
         </PaginationRoot>
       ) : null}
-    </TableContainer>
+    </TableWrap>
   );
 }) as <T>(props: DataTableProps<T>) => ReactNode;

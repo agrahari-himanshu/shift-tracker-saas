@@ -39,7 +39,13 @@ export const AppHeader = memo(function AppHeader({ title, navItems = [], renderN
           renderNavItem ? (
             renderNavItem(item)
           ) : (
-            <NavLinkItem key={item.key} href={item.href} $isActive={item.isActive} aria-current={item.isActive ? 'page' : undefined}>
+            <NavLinkItem
+              key={item.key}
+              component="a"
+              href={item.href}
+              $isActive={item.isActive}
+              aria-current={item.isActive ? 'page' : undefined}
+            >
               {item.label}
             </NavLinkItem>
           ),

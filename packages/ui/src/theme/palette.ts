@@ -4,10 +4,18 @@ export const marineColors = {
   primaryTint: '#EAF8FF',
   error: '#FF6060',
   errorHover: '#E05555',
+  errorBg: '#FFF0F0',
+  success: '#0DB38C',
+  successBg: '#E3FAF3',
+  warning: '#EBC207',
+  warningBg: '#FDF8E1',
+  info: '#1E6286',
+  infoBg: '#EAF8FF',
   black: '#232323',
   midGray: '#C1C3C4',
   darkGray: '#687277',
   lightGray: '#F9F9F9',
+  divider: '#E3E3E3',
   white: '#FFFFFF',
   // Chip-specific color tokens
   chip: {
@@ -36,19 +44,34 @@ export const palette = {
   },
   error: {
     main: marineColors.error,
-    light: '#FFB3B3',
+    light: marineColors.errorBg,
     dark: marineColors.errorHover,
     contrastText: marineColors.white,
   },
+  success: {
+    main: marineColors.success,
+    light: marineColors.successBg,
+    contrastText: marineColors.white,
+  },
+  warning: {
+    main: marineColors.warning,
+    light: marineColors.warningBg,
+    contrastText: marineColors.black,
+  },
+  info: {
+    main: marineColors.info,
+    light: marineColors.infoBg,
+    contrastText: marineColors.white,
+  },
   background: {
-    default: marineColors.white,
+    default: marineColors.lightGray,
     paper: marineColors.white,
   },
   text: {
     primary: marineColors.black,
     secondary: marineColors.darkGray,
   },
-  divider: marineColors.midGray,
+  divider: marineColors.divider,
   action: {
     disabled: marineColors.darkGray,
     disabledBackground: marineColors.lightGray,
