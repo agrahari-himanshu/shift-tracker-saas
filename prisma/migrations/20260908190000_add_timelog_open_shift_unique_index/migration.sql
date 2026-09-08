@@ -1,0 +1,16 @@
+-- TDD §3 / §17a's sibling case: this is the THIRD of the three documented places (alongside
+-- PayrollAdjustmentPolicy's scope-based partial unique indexes, migration
+-- 20260907180130_add_rls_policies pre-dates PayrollAdjustmentPolicy so that one is still
+-- pending; and DeviceEnrollmentCode's unconsumed-code partial unique index) where
+-- `prisma migrate dev` will NOT regenerate this correctly from schema.prisma — Prisma has no
+-- schema-DSL syntax for a `WHERE` clause on a unique index. Do not let a future
+-- `prisma migrate dev` / `prisma db push` silently drop this index because schema.prisma has
+-- no declarative representation of it.
+--
+-- At most one OPEN TimeLog (clockOutAt IS NULL) per staff member. Resolves the double-clock-in
+-- gap flagged in review (TDD §3, §5, §15 `double-clockin.e2e-spec.ts`): without this, two
+-- concurrent POST /staff/:id/clock-in requests for the same staff member could each create
+-- their own open TimeLog, silently double-paying that time once both later close.
+-- `TimeLogsService.clockIn()` catches the resulting unique-violation (Postgres 23505) and maps
+-- it to `AlreadyClockedInException` (409), rather than a raw DB error reaching the kiosk.
+CREATE UNIQUE INDEX "uniq_one_open_timelog_per_staff" ON "TimeLog" ("staffId") WHERE "clockOutAt" IS NULL;

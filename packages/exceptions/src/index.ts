@@ -9,4 +9,8 @@ export {
   EnrollmentCodeAlreadyConsumedException,
   DeviceRevokedException,
   InvalidDeviceTokenException,
+  AlreadyClockedInException,
+  NoOpenTimeLogException,
+  BreakStateConflictException,
+  InvalidPinException,
 } from './exceptions/domain.exceptions';

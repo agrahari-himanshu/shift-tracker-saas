@@ -40,6 +40,9 @@ export * from './restaurants/update-restaurant-request.dto';
 export * from './staff/staff-response.dto';
 export * from './staff/create-staff-request.dto';
 export * from './staff/update-staff-request.dto';
+export * from './staff/identify-staff-request.dto';
+export * from './staff/staff-identify-response.dto';
+export * from './staff/staff-current-status-response.dto';
 
 // Feature flags
 export * from './feature-flags/feature-flags.types';
@@ -52,3 +55,22 @@ export * from './devices/redeem-enrollment-code-request.dto';
 export * from './devices/enrollment-code-response.dto';
 export * from './devices/device-redeem-response.dto';
 export * from './devices/device-response.dto';
+
+// Shifts
+export * from './shifts/shift-response.dto';
+export * from './shifts/create-shift-request.dto';
+export * from './shifts/update-shift-request.dto';
+
+// TimeLogs
+export * from './timelogs/timelog-response.dto';
+export * from './timelogs/clock-punch-request.dto';
+export * from './timelogs/correct-timelog-request.dto';
+
+// Payroll policies
+export * from './payroll-policies/upsert-payroll-policy-request.dto';
+export * from './payroll-policies/payroll-policy-response.dto';
+
+// Schedules AI
+export * from './schedules-ai/generate-ai-schedule-request.dto';
+export * from './schedules-ai/ai-schedule-job-response.dto';
+export * from './schedules-ai/publish-ai-schedule-response.dto';

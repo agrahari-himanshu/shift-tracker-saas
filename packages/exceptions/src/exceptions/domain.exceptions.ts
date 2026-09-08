@@ -93,3 +93,42 @@ export class InvalidDeviceTokenException extends HttpException {
     );
   }
 }
+
+/**
+ * TDD §3/§5/§15 (`double-clockin.e2e-spec.ts`) — the staff member already has an open `TimeLog`
+ * (`clockOutAt IS NULL`). Thrown either from a pre-check or by catching the Postgres unique
+ * violation on `uniq_one_open_timelog_per_staff` when two concurrent clock-ins race — the DB
+ * constraint is the actual source of truth, not just application-level sequencing.
+ */
+export class AlreadyClockedInException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.CONFLICT, errorCode: 'ALREADY_CLOCKED_IN', message: 'This staff member already has an open shift.' },
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** TDD §8/§9 — clock-out/break-start/break-end attempted with no open `TimeLog` for this staff member. */
+export class NoOpenTimeLogException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.NOT_FOUND, errorCode: 'NO_OPEN_TIMELOG', message: 'No open shift found for this staff member.' },
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+/** TDD §8 — break-start called while a break is already open (breakStartAt set, breakEndAt null), or break-end called with no break open. */
+export class BreakStateConflictException extends HttpException {
+  constructor(message: string) {
+    super({ statusCode: HttpStatus.CONFLICT, errorCode: 'BREAK_STATE_CONFLICT', message }, HttpStatus.CONFLICT);
+  }
+}
+
+/** TDD §7.2/§9 — the PIN entered does not match `Staff.pinHash` for the given staff member. */
+export class InvalidPinException extends HttpException {
+  constructor() {
+    super({ statusCode: HttpStatus.UNAUTHORIZED, errorCode: 'INVALID_PIN', message: 'Incorrect PIN.' }, HttpStatus.UNAUTHORIZED);
+  }
+}
