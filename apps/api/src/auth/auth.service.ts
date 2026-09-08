@@ -4,8 +4,10 @@ import { JwtService } from '@nestjs/jwt';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as bcrypt from 'bcrypt';
 import { randomBytes, createHash } from 'node:crypto';
+import { plainToInstance } from 'class-transformer';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { UserResponseDto } from './dto/user-response.dto';
 
 const PASSWORD_BCRYPT_COST = 12;
 const EMAIL_VERIFICATION_TTL_HOURS = 24;
@@ -66,17 +68,18 @@ export class AuthService {
   }
 
   /**
-   * Transform Prisma User to frontend-safe UserResponseDto shape with ISO string dates.
-   * Excludes sensitive fields like passwordHash, updatedAt (TDD §13.2 — never expose password hash).
+   * Transform Prisma User to UserResponseDto class instance.
+   * The class has @Transform decorators that ClassSerializerInterceptor will use to convert dates to ISO strings.
+   * Excludes sensitive fields like passwordHash via @Exclude() (TDD §13.2 — never expose password hash).
    */
-  private toUserResponseDto(user: { id: string; email: string; emailVerifiedAt: Date | null; isPlatformAdmin: boolean; createdAt: Date }): { id: string; email: string; emailVerifiedAt: string | null; isPlatformAdmin: boolean; createdAt: string } {
-    return {
+  private toUserResponseDto(user: { id: string; email: string; emailVerifiedAt: Date | null; isPlatformAdmin: boolean; createdAt: Date }): UserResponseDto {
+    return plainToInstance(UserResponseDto, {
       id: user.id,
       email: user.email,
-      emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
+      emailVerifiedAt: user.emailVerifiedAt,
       isPlatformAdmin: user.isPlatformAdmin,
-      createdAt: user.createdAt.toISOString(),
-    };
+      createdAt: user.createdAt,
+    });
   }
 
   async signup(email: string, password: string, companyName: string) {
