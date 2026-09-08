@@ -91,29 +91,28 @@ export class CompaniesService {
   /**
    * US-2.3 — no auth required; the raw token itself is the credential.
    *
-   * `Invite` IS a tenant-scoped model (§4.1's TENANT_SCOPED_MODELS), so the default
-   * `PrismaService` can't look it up by `tokenHash` alone — there's no `companyId` in
-   * context yet, by construction, since the caller has no JWT. `tokenHash` is a globally
-   * unique 256-bit credential (mirroring `RefreshToken`'s pattern, which is NOT tenant-scoped
-   * at all for the same reason), so this one lookup uses a raw query to resolve which company
-   * the token belongs to; every subsequent write in this method runs inside that company's
-   * tenant context, re-establishing normal fail-closed scoping for everything after.
+   * `Invite` IS a tenant-scoped model (§4.1's TENANT_SCOPED_MODELS) AND RLS-protected (§4.2) —
+   * there's no `companyId` in context yet, by construction, since the caller has no JWT, and
+   * (per §4.2's 2026-09-08 "SUPERSEDES" revision note) raw SQL is NOT an RLS bypass from the
+   * non-`BYPASSRLS` `shift_tracker_app` role: a `$queryRaw` bootstrap read is subject to the
+   * identical RLS policy as the ORM delegate it was meant to route around, and returns zero
+   * rows pre-auth exactly like the ORM call would. The actual fix is a second, narrowly-scoped
+   * PERMISSIVE FOR SELECT policy on `Invite` (migration `20260908151830_add_rls_bootstrap_lookup_policies`)
+   * gated on the `app.bootstrap_invite_token_hash` session variable — set here via
+   * `set_config(..., true)` (the parameterized equivalent of `SET LOCAL`, batched with the read
+   * in the same transaction so the setting is visible to it) to the exact token hash being
+   * looked up, immediately before this one ORM read. That policy only ever admits the single
+   * row whose `tokenHash` matches — it never widens visibility beyond this bootstrap lookup.
+   * Every subsequent write in this method runs inside `tenantContextStorage.run`, re-establishing
+   * normal fail-closed `app.current_company_id`-scoped RLS for everything after.
    */
   async acceptInvite(rawToken: string, password?: string) {
     const tokenHash = hashToken(rawToken);
 
-    const rows = await this.prisma.$queryRaw<
-      Array<{
-        id: string;
-        companyId: string;
-        restaurantId: string | null;
-        invitedEmail: string;
-        role: 'OWNER' | 'MANAGER';
-        consumedAt: Date | null;
-        expiresAt: Date;
-      }>
-    >`SELECT "id", "companyId", "restaurantId", "invitedEmail", "role", "consumedAt", "expiresAt" FROM "Invite" WHERE "tokenHash" = ${tokenHash} LIMIT 1`;
-    const invite = rows[0];
+    const [, invite] = await this.prisma.$transaction([
+      this.prisma.$executeRaw`SELECT set_config('app.bootstrap_invite_token_hash', ${tokenHash}, true)`,
+      this.prisma.invite.findFirst({ where: { tokenHash } }),
+    ]);
 
     if (!invite || invite.consumedAt || invite.expiresAt < new Date()) {
       throw new InviteExpiredOrConsumedException();

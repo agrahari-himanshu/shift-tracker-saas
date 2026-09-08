@@ -31,14 +31,6 @@ export interface VerifiedDevice {
   companyId: string;
 }
 
-interface EnrollmentCodeRow {
-  id: string;
-  restaurantId: string;
-  companyId: string;
-  consumedAt: Date | null;
-  expiresAt: Date;
-}
-
 interface DeviceRow {
   id: string;
   restaurantId: string;
@@ -69,16 +61,17 @@ function generateSixDigitCode(): string {
  * context established (no JWT, no `TenantGuard`) — by construction, since the whole point of
  * the device-trust flow is bootstrapping company/restaurant identity FROM an opaque credential
  * (an enrollment code, or a device JWT) rather than from an authenticated session. `Device` and
- * `DeviceEnrollmentCode` are both in `TENANT_SCOPED_MODELS` (TDD §4.1), so the ordinary ORM
- * (`this.prisma.device.findUnique(...)`) is fail-closed unusable here — it would throw
- * "no companyId in context" every time. These two methods use raw, parameterized SQL for the
- * bootstrap lookup instead (mirroring `CompaniesService.acceptInvite`'s identical `Invite`
- * bootstrap, and its documented finding that Prisma's interactive `$transaction` loses the
- * AsyncLocalStorage tenant context for ORM-level calls regardless — raw SQL never depends on
- * that context in the first place, so it isn't affected either way). Once company/restaurant
- * identity is established from a verified row (never from client input), any *subsequent*
- * write for an authenticated flow (e.g. `generateEnrollmentCode`, `revokeDevice`) uses the
- * ordinary ORM under the tenant context `TenantGuard` already set up.
+ * `DeviceEnrollmentCode` are both in `TENANT_SCOPED_MODELS` (TDD §4.1) and RLS-protected (§4.2).
+ * `redeemEnrollmentCode`'s bootstrap lookup on `DeviceEnrollmentCode` uses the ordinary ORM,
+ * preceded by a `set_config('app.bootstrap_enrollment_code', ...)` session-variable step that
+ * admits exactly the one matching row under a narrowly-scoped second RLS policy (§4.2's
+ * 2026-09-08 "SUPERSEDES" revision note — raw SQL is NOT an RLS bypass from the non-`BYPASSRLS`
+ * role, so the fix is a DB-level policy, not a client-API detour). `verifyDeviceToken`'s lookup
+ * on `Device` by `deviceId` still uses raw SQL directly (out of scope for that revision note,
+ * which covers only `Invite`/`DeviceEnrollmentCode`). Once company/restaurant identity is
+ * established from a verified row (never from client input), any *subsequent* write for an
+ * authenticated flow (e.g. `generateEnrollmentCode`, `revokeDevice`) uses the ordinary ORM under
+ * the tenant context `TenantGuard` already set up.
  */
 @Injectable()
 export class DevicesService {
@@ -118,11 +111,24 @@ export class DevicesService {
   }
 
   /**
-   * TDD §9 step 2 (FDD §7.3) — UNAUTHENTICATED. Looks up the code via raw SQL (see class doc),
+   * TDD §9 step 2 (FDD §7.3) — UNAUTHENTICATED. Looks up the code via the ordinary ORM,
    * validates it, checks the `DEVICE_AUTH_TOKENS` feature flag for the code's own company (the
    * only sanctioned way to check an entitlement — `FeatureFlagService`, never an inline check),
    * then atomically consumes the code and creates the `Device` row in one transaction with an
    * optimistic `consumedAt IS NULL` check (TDD §9's exact concurrency requirement).
+   *
+   * `DeviceEnrollmentCode` is RLS-protected (§4.2) with no `companyId` in context yet (no JWT).
+   * Per §4.2's 2026-09-08 "SUPERSEDES" revision note, raw SQL is NOT an RLS bypass from the
+   * non-`BYPASSRLS` `shift_tracker_app` role — a `$queryRaw` bootstrap read is subject to the
+   * identical policy as the ORM call it was meant to route around, and returns zero rows
+   * pre-auth exactly like the ORM call would. The actual fix is a second, narrowly-scoped
+   * PERMISSIVE FOR SELECT policy on `DeviceEnrollmentCode` (migration
+   * `20260908151830_add_rls_bootstrap_lookup_policies`) gated on the
+   * `app.bootstrap_enrollment_code` session variable — set here via `set_config(..., true)`
+   * (the parameterized equivalent of `SET LOCAL`, batched with the read in the same transaction
+   * so the setting is visible to it) to the exact code being looked up, immediately before this
+   * one ORM read. That policy only ever admits rows whose `code` matches — it never widens
+   * visibility beyond this bootstrap lookup.
    *
    * NOTE: the code's uniqueness is enforced only per-restaurant-while-unconsumed (the hand-
    * edited partial index), but this unauthenticated endpoint receives only the bare `code`
@@ -135,13 +141,14 @@ export class DevicesService {
   async redeemEnrollmentCode(
     rawCode: string,
   ): Promise<{ id: string; companyId: string; restaurantId: string; deviceToken: string }> {
-    const rows = await this.prisma.$queryRaw<EnrollmentCodeRow[]>`
-      SELECT "id", "restaurantId", "companyId", "consumedAt", "expiresAt"
-      FROM "DeviceEnrollmentCode"
-      WHERE "code" = ${rawCode}
-      ORDER BY "createdAt" DESC
-      LIMIT 1
-    `;
+    const [, rows] = await this.prisma.$transaction([
+      this.prisma.$executeRaw`SELECT set_config('app.bootstrap_enrollment_code', ${rawCode}, true)`,
+      this.prisma.deviceEnrollmentCode.findMany({
+        where: { code: rawCode },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+      }),
+    ]);
     const row = rows[0];
     if (!row) {
       throw new EnrollmentCodeInvalidException();
