@@ -1,0 +1,102 @@
+import { useCallback, useMemo, useState } from 'react';
+import { Typography, Dialog, DialogTitle, DialogContent } from '@mui/material';
+import { Button, useDisclosure } from '@shift-tracker/ui';
+import { useRestaurantManagement } from '../../hooks/useRestaurantManagement';
+import { RestaurantTable } from '../../components/RestaurantTable';
+import { RestaurantForm } from '../../components/RestaurantForm';
+import type { RestaurantFormValues } from '../../components/RestaurantForm';
+import { Header, Root } from './RestaurantManagementView.styles';
+
+/**
+ * Composes `useRestaurantManagement()` (the one composed hook per frontend TDD
+ * §5) + `useDisclosure()` for the form dialog + local UI state
+ * (`editingRestaurantId`) that picks create vs. edit — no `Restaurant` domain
+ * state lives here, only local UI state.
+ */
+export function RestaurantManagementView() {
+  const { restaurantList, isLoading, createRestaurant, updateRestaurant, deleteRestaurant } =
+    useRestaurantManagement();
+  const formDialog = useDisclosure();
+  const [editingRestaurantId, setEditingRestaurantId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const editingRestaurant = useMemo(
+    () => (editingRestaurantId ? restaurantList.find((restaurant) => restaurant.id === editingRestaurantId) : undefined),
+    [editingRestaurantId, restaurantList],
+  );
+
+  const handleOpenCreate = useCallback(() => {
+    setEditingRestaurantId(null);
+    formDialog.open();
+  }, [formDialog]);
+
+  const handleOpenEdit = useCallback(
+    (id: string) => {
+      setEditingRestaurantId(id);
+      formDialog.open();
+    },
+    [formDialog],
+  );
+
+  const handleSubmit = useCallback(
+    async (values: RestaurantFormValues) => {
+      setIsSubmitting(true);
+      try {
+        if (editingRestaurantId) {
+          await updateRestaurant(editingRestaurantId, values);
+        } else {
+          await createRestaurant(values);
+        }
+        formDialog.close();
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [createRestaurant, updateRestaurant, editingRestaurantId, formDialog],
+  );
+
+  const handleDelete = useCallback(
+    (id: string) => {
+      deleteRestaurant(id);
+    },
+    [deleteRestaurant],
+  );
+
+  return (
+    <Root>
+      <Header>
+        <Typography variant="h6">Restaurants</Typography>
+        <Button variant="contained" onClick={handleOpenCreate}>
+          Add Restaurant
+        </Button>
+      </Header>
+
+      <RestaurantTable
+        restaurantList={restaurantList}
+        isLoading={isLoading}
+        onEdit={handleOpenEdit}
+        onDelete={handleDelete}
+      />
+
+      <Dialog open={formDialog.isOpen} onClose={formDialog.close}>
+        <DialogTitle>{editingRestaurantId ? 'Edit restaurant' : 'Add restaurant'}</DialogTitle>
+        <DialogContent>
+          <RestaurantForm
+            initialValues={
+              editingRestaurant
+                ? {
+                    name: editingRestaurant.name,
+                    address: editingRestaurant.address,
+                    timezone: editingRestaurant.timezone,
+                  }
+                : undefined
+            }
+            isSubmitting={isSubmitting}
+            onSubmit={handleSubmit}
+            onCancel={formDialog.close}
+          />
+        </DialogContent>
+      </Dialog>
+    </Root>
+  );
+}
