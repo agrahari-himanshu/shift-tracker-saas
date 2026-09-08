@@ -16,6 +16,12 @@ const ResetPasswordPage = lazy(() =>
 const TeamManagementPage = lazy(() =>
   import('@/pages/TeamManagementPage').then((m) => ({ default: m.TeamManagementPage })),
 );
+const StaffManagementPage = lazy(() =>
+  import('@/pages/StaffManagementPage').then((m) => ({ default: m.StaffManagementPage })),
+);
+const RestaurantManagementPage = lazy(() =>
+  import('@/pages/RestaurantManagementPage').then((m) => ({ default: m.RestaurantManagementPage })),
+);
 
 export function App() {
   return (
@@ -28,6 +34,8 @@ export function App() {
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/companies/:companyId/team" element={<TeamManagementPage />} />
+          <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
+          <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
         </Routes>
       </Suspense>
     </AuthProvider>
