@@ -109,10 +109,27 @@ export class CompaniesService {
   async acceptInvite(rawToken: string, password?: string) {
     const tokenHash = hashToken(rawToken);
 
-    const [, invite] = await this.prisma.$transaction([
+    // NOTE: this must be `$queryRaw`, not the `prisma.invite` ORM delegate — the delegate
+    // also passes through `tenantScopingMiddleware` (an app-level, JS-only guard that throws
+    // unconditionally when there's no companyId in AsyncLocalStorage context, independent of
+    // and in addition to Postgres RLS). Raw queries bypass that JS middleware entirely while
+    // remaining fully subject to RLS, which is what the `set_config` call + the new
+    // `invite_bootstrap_lookup` policy are actually gating.
+    const [, rows] = await this.prisma.$transaction([
       this.prisma.$executeRaw`SELECT set_config('app.bootstrap_invite_token_hash', ${tokenHash}, true)`,
-      this.prisma.invite.findFirst({ where: { tokenHash } }),
+      this.prisma.$queryRaw<
+        Array<{
+          id: string;
+          companyId: string;
+          restaurantId: string | null;
+          invitedEmail: string;
+          role: 'OWNER' | 'MANAGER';
+          consumedAt: Date | null;
+          expiresAt: Date;
+        }>
+      >`SELECT "id", "companyId", "restaurantId", "invitedEmail", "role", "consumedAt", "expiresAt" FROM "Invite" WHERE "tokenHash" = ${tokenHash} LIMIT 1`,
     ]);
+    const invite = rows[0];
 
     if (!invite || invite.consumedAt || invite.expiresAt < new Date()) {
       throw new InviteExpiredOrConsumedException();
@@ -152,7 +169,12 @@ export class CompaniesService {
         // fully validated by this point (looked up + suspension-checked above), so a raw,
         // parameterized `UPDATE` is safe and sidesteps the middleware's ambient-context lookup
         // entirely rather than silently skipping its check.
+        // `set_config` runs FIRST (not just before the raw UPDATE): array-form `$transaction`
+        // executes its elements in order within one Postgres transaction, and every
+        // RLS-protected op in this batch (including `restaurantManager.create` below) needs
+        // `app.current_company_id` set before it runs, not only the raw Invite update.
         const ops: unknown[] = [
+          this.prisma.$executeRaw`SELECT set_config('app.current_company_id', ${invite.companyId}, true)`,
           this.prisma.user.create({
             data: { id: newUserId, email: invite.invitedEmail, passwordHash, emailVerifiedAt: new Date() },
           }),
@@ -170,10 +192,10 @@ export class CompaniesService {
         ops.push(this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`);
 
         const results = (await this.prisma.$transaction(ops as [])) as unknown[];
-        const membership = results[1] as { id: string; userId: string; companyId: string; role: string };
+        const membership = results[2] as { id: string; userId: string; companyId: string; role: string };
         await this.recordInviteAcceptedAudit(invite.companyId, membership);
         if (isManagerInvite) {
-          const manager = results[2] as { id: string; userId: string; restaurantId: string };
+          const manager = results[3] as { id: string; userId: string; restaurantId: string };
           await this.recordManagerAssignedAudit(invite.companyId, membership.userId, manager);
         }
         return { membership, isNewUser: true };
@@ -191,7 +213,11 @@ export class CompaniesService {
       const managerId = randomUUID();
       const isManagerInvite = invite.role === 'MANAGER' && Boolean(invite.restaurantId);
 
-      const ops: unknown[] = [];
+      // `set_config` runs first, same reasoning as the new-user branch above — every
+      // RLS-protected op in this batch needs `app.current_company_id` set before it runs.
+      const ops: unknown[] = [
+        this.prisma.$executeRaw`SELECT set_config('app.current_company_id', ${invite.companyId}, true)`,
+      ];
       if (!existingMembership) {
         ops.push(
           this.prisma.companyMembership.create({
@@ -209,12 +235,12 @@ export class CompaniesService {
       ops.push(this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`);
 
       const results = (await this.prisma.$transaction(ops as [])) as unknown[];
-      const membership = existingMembership ?? (results[0] as { id: string; userId: string; companyId: string; role: string });
+      const membership = existingMembership ?? (results[1] as { id: string; userId: string; companyId: string; role: string });
       if (!existingMembership) {
         await this.recordInviteAcceptedAudit(invite.companyId, membership);
       }
       if (isManagerInvite) {
-        const manager = results[existingMembership ? 0 : 1] as { id: string; userId: string; restaurantId: string };
+        const manager = results[existingMembership ? 1 : 2] as { id: string; userId: string; restaurantId: string };
         await this.recordManagerAssignedAudit(invite.companyId, user.id, manager);
       }
       return { membership, isNewUser: false };

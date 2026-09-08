@@ -141,13 +141,23 @@ export class DevicesService {
   async redeemEnrollmentCode(
     rawCode: string,
   ): Promise<{ id: string; companyId: string; restaurantId: string; deviceToken: string }> {
+    // NOTE: this must be `$queryRaw`, not the `prisma.deviceEnrollmentCode` ORM delegate — the
+    // delegate also passes through `tenantScopingMiddleware` (an app-level, JS-only guard that
+    // throws unconditionally when there's no companyId in AsyncLocalStorage context, independent
+    // of and in addition to Postgres RLS). Raw queries bypass that JS middleware entirely while
+    // remaining fully subject to RLS, which is what the `set_config` call + the new
+    // `enrollment_bootstrap_lookup` policy are actually gating.
     const [, rows] = await this.prisma.$transaction([
       this.prisma.$executeRaw`SELECT set_config('app.bootstrap_enrollment_code', ${rawCode}, true)`,
-      this.prisma.deviceEnrollmentCode.findMany({
-        where: { code: rawCode },
-        orderBy: { createdAt: 'desc' },
-        take: 1,
-      }),
+      this.prisma.$queryRaw<
+        Array<{
+          id: string;
+          restaurantId: string;
+          companyId: string;
+          consumedAt: Date | null;
+          expiresAt: Date;
+        }>
+      >`SELECT "id", "restaurantId", "companyId", "consumedAt", "expiresAt" FROM "DeviceEnrollmentCode" WHERE "code" = ${rawCode} ORDER BY "createdAt" DESC LIMIT 1`,
     ]);
     const row = rows[0];
     if (!row) {
@@ -186,6 +196,12 @@ export class DevicesService {
     const now = new Date();
 
     await this.prisma.$transaction(async (tx) => {
+      // This UPDATE/INSERT pair runs raw SQL in a fresh transaction with no established
+      // AsyncLocalStorage tenant context (companyId is only just now known), so — unlike an ORM
+      // call inside `runWithTenantContext` — nothing sets `app.current_company_id` for it
+      // automatically. Set it explicitly so the row is actually visible/writable under RLS.
+      await tx.$executeRaw`SELECT set_config('app.current_company_id', ${row.companyId}, true)`;
+
       // Optimistic conditional update (TDD §9): zero rows affected means a concurrent request
       // already consumed this exact code first.
       const updated: number = await tx.$executeRaw`
