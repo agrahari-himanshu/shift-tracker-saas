@@ -7,7 +7,13 @@
     "outDir": "./dist",
     "baseUrl": "./",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@shift-tracker/cache": ["../../packages/cache/src"],
+      "@shift-tracker/cache-service": ["../../packages/cache-service/src"],
+      "@shift-tracker/decorators": ["../../packages/decorators/src"],
+      "@shift-tracker/exceptions": ["../../packages/exceptions/src"],
+      "@shift-tracker/logging": ["../../packages/logging/src"],
+      "@shift-tracker/types": ["../../packages/types/src"]
     },
     "skipLibCheck": true,
     "esModuleInterop": true,
@@ -19,6 +25,6 @@
     "allowSyntheticDefaultImports": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "test", "**/*spec.ts"]
+  "include": ["src/**/*", "test/**/*"],
+  "exclude": ["node_modules", "dist"]
 }

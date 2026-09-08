@@ -9,9 +9,9 @@ import {
   ForgotPasswordRequestDto,
   ResetPasswordRequestDto,
   ResendVerificationRequestDto,
-  AuthTokensResponseDto,
 } from '@shift-tracker/types';
 import { AuthService } from './auth.service';
+import { AuthTokensResponseDto } from './dto/auth-tokens-response.dto';
 import { RateLimiterService, RateLimitExceededException } from '@shift-tracker/rate-limiter';
 
 const REFRESH_COOKIE_NAME = 'refresh_token';

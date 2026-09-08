@@ -65,6 +65,20 @@ export class AuthService {
     return value * multiplier;
   }
 
+  /**
+   * Transform Prisma User to frontend-safe UserResponseDto shape with ISO string dates.
+   * Excludes sensitive fields like passwordHash, updatedAt (TDD §13.2 — never expose password hash).
+   */
+  private toUserResponseDto(user: { id: string; email: string; emailVerifiedAt: Date | null; isPlatformAdmin: boolean; createdAt: Date }): { id: string; email: string; emailVerifiedAt: string | null; isPlatformAdmin: boolean; createdAt: string } {
+    return {
+      id: user.id,
+      email: user.email,
+      emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
+      isPlatformAdmin: user.isPlatformAdmin,
+      createdAt: user.createdAt.toISOString(),
+    };
+  }
+
   async signup(email: string, password: string, companyName: string) {
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -119,7 +133,7 @@ export class AuthService {
     const refreshToken = await this.issueRefreshToken(user.id);
 
     return {
-      user,
+      user: this.toUserResponseDto(user),
       memberships: [membership],
       accessToken,
       expiresIn: this.accessTokenExpiresInSeconds(),
@@ -164,7 +178,7 @@ export class AuthService {
     });
     const refreshToken = await this.issueRefreshToken(user.id);
 
-    return { user, memberships, accessToken, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken };
+    return { user: this.toUserResponseDto(user), memberships, accessToken, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken };
   }
 
   private async issueRefreshToken(userId: string): Promise<string> {
@@ -236,7 +250,7 @@ export class AuthService {
       isPlatformAdmin: user.isPlatformAdmin,
     });
 
-    return { accessToken, user, memberships, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken: newRawRefreshToken };
+    return { accessToken, user: this.toUserResponseDto(user), memberships, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken: newRawRefreshToken };
   }
 
   async sendVerificationEmail(userId: string, email: string): Promise<void> {

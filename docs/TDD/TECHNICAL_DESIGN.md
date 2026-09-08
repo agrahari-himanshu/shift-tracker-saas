@@ -983,8 +983,35 @@ Metrics beyond CloudWatch's own ECS/RDS/ElastiCache service metrics (`INFRASTRUC
 ## 17. Open Technical Questions
 
 - **Rounding/grace interaction**: §8's `applyRounding` NEAREST-with-grace formula is a first-pass interpretation of FDD §6's fields, now internally consistent with its own worked example (fixed in review — grace only affects NEAREST, not UP/DOWN), but it still hasn't been validated against a real payroll-policy example from a customer. Confirm with product before this ships past Phase 5.
-- **PIN uniqueness scope** (`@@unique([restaurantId, pinHash])`): hashes are salted per-bcrypt-call, so this unique constraint as written cannot actually prevent two staff sharing a PIN within a restaurant — enforcing that requires a separate deterministic lookup (e.g. a second unmapped/HMAC column) or accepting PIN collisions are possible and rely on `staffId` disambiguation at the kiosk instead. Needs a decision before Phase 2.
 - **`AsyncLocalStorage` vs. Nest's `REQUEST`-scoped providers** for `TenantGuard` context propagation (§4.1): both work; `AsyncLocalStorage` avoids the performance cost of request-scoped DI resolution on every provider in the graph, but needs care that it's set before Prisma middleware runs on any nested/parallel query. Prototype both in Phase 0.
+
+---
+
+## 17a. PIN Uniqueness Decision (Phase 2 Unblock, 2026-09-08)
+
+*Revision note: The TDD §17 open question "PIN uniqueness scope" has been decided and documented here. The decision was made by product-owner and applies immediately to Phase 2 implementation.*
+
+**Question (from §17):** bcrypt salts per-call, so `@@unique([restaurantId, pinHash])` cannot prevent two staff sharing a PIN within a restaurant. Should we (a) add a separate deterministic HMAC column for lookups, or (b) accept PIN collisions and rely on `staffId` disambiguation at the kiosk?
+
+**Decision:** Implement **(b) — Accept PIN collisions and disambiguate at the kiosk via a staff-picker flow.**
+
+**Rationale:**
+
+1. **Fail-safe vs. speculative complexity:** Option (a) adds HMAC-key-rotation infrastructure, schema complexity (`pinHashForLookup` column), and key management burden. Option (b) is simpler — the collision is surfaced in UX (staff picker), not hidden. A transparent, user-facing disambiguation is fail-safe: a manager cannot accidentally clock in the wrong staff member.
+
+2. **Scale and probability:** A typical restaurant has 10–50 staff. With a 4-digit PIN (10,000 possible values), the probability of accidental collision is low (roughly `50 / 10,000 ≈ 0.5%`). Collisions are rare enough that a staff-picker UI is an acceptable UX for the edge case.
+
+3. **Consistent with "one real value, never hidden" (FDD §1):** Neither option creates a divergent view of data. Option (b) actually surfaces the collision transparently — a manager sees which staff member was clocked in, not a hidden guess.
+
+4. **Don't build speculative infrastructure (INFRASTRUCTURE_FDD §8, §10):** HMAC key rotation and a second deterministic-hash column are operational/architectural overhead until PIN collisions become a real, demonstrated operational problem. We're not at that point.
+
+5. **Brute-force defense is independent:** Rate limiting on PIN attempts (`throttle:pin:<restaurantId>:<staffId>`, TDD §12.3) provides account-level brute-force mitigation regardless of uniqueness enforcement.
+
+**Implementation constraint (CRITICAL for Phase 2):** The **kiosk must always present a staff-picker when a PIN matches multiple staff.** If the kiosk code silently picks one match without prompting the user, the security and transparency guarantees break — you could accidentally clock in the wrong person. This is a mandatory requirement, not optional.
+
+**What changes in the schema:** `@@unique([restaurantId, pinHash])` remains as-is (it cannot actually enforce uniqueness at the DB level due to bcrypt salting, but it reads as intent — the comment remains that PIN is per-restaurant). The actual uniqueness constraint never fires, which is correct: the application handles it via UX instead. No `pinHashForLookup` column or key-rotation logic is needed.
+
+**Reference:** This decision unblocks Phase 2 Staff Management (TODO.md line 486).
 
 ## 18. Reporting & CSV Export (implements FDD Phase 6)
 

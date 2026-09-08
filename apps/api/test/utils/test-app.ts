@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/common/prisma/prisma.service';
-import { REDIS_CLIENT } from '../../src/common/redis/redis.module';
+import { REDIS_CLIENT } from '@shift-tracker/cache';
 import { resetDb } from './reset-db';
 
 export async function createTestApp(): Promise<INestApplication> {
