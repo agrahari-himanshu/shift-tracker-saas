@@ -1,0 +1,93 @@
+import { useCallback, useMemo, useState } from 'react';
+import { Typography } from '@mui/material';
+import { Dialog, DialogTitle, DialogContent } from '@mui/material';
+import { Button, useDisclosure } from '@shift-tracker/ui';
+import { useStaffManagement } from '../../hooks/useStaffManagement';
+import { StaffTable } from '../../components/StaffTable';
+import { StaffForm } from '../../components/StaffForm';
+import type { StaffFormValues } from '../../components/StaffForm';
+import { Header, Root } from './StaffManagementView.styles';
+
+export interface StaffManagementViewProps {
+  restaurantId: string;
+}
+
+/**
+ * Composes `useStaffManagement(restaurantId)` (the one composed hook per
+ * frontend TDD §5) + `useDisclosure()` for the form dialog + local UI state
+ * (`editingStaffId`) that picks create vs. edit — no `Staff` domain state lives
+ * here, only local UI state.
+ */
+export function StaffManagementView({ restaurantId }: StaffManagementViewProps) {
+  const { staffList, isLoading, createStaff, updateStaff, deleteStaff } = useStaffManagement(restaurantId);
+  const formDialog = useDisclosure();
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const editingStaff = useMemo(
+    () => (editingStaffId ? staffList.find((staff) => staff.id === editingStaffId) : undefined),
+    [editingStaffId, staffList],
+  );
+
+  const handleOpenCreate = useCallback(() => {
+    setEditingStaffId(null);
+    formDialog.open();
+  }, [formDialog]);
+
+  const handleOpenEdit = useCallback(
+    (id: string) => {
+      setEditingStaffId(id);
+      formDialog.open();
+    },
+    [formDialog],
+  );
+
+  const handleSubmit = useCallback(
+    async (values: StaffFormValues) => {
+      setIsSubmitting(true);
+      try {
+        if (editingStaffId) {
+          await updateStaff(editingStaffId, values);
+        } else {
+          await createStaff(values);
+        }
+        formDialog.close();
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [createStaff, updateStaff, editingStaffId, formDialog],
+  );
+
+  const handleDelete = useCallback(
+    (id: string) => {
+      deleteStaff(id);
+    },
+    [deleteStaff],
+  );
+
+  return (
+    <Root>
+      <Header>
+        <Typography variant="h6">Staff</Typography>
+        <Button variant="contained" onClick={handleOpenCreate}>
+          Add Staff
+        </Button>
+      </Header>
+
+      <StaffTable staffList={staffList} isLoading={isLoading} onEdit={handleOpenEdit} onDelete={handleDelete} />
+
+      <Dialog open={formDialog.isOpen} onClose={formDialog.close}>
+        <DialogTitle>{editingStaffId ? 'Edit staff member' : 'Add staff member'}</DialogTitle>
+        <DialogContent>
+          <StaffForm
+            initialValues={editingStaff ? { name: editingStaff.name, weeklyHourCap: editingStaff.weeklyHourCap } : undefined}
+            isSubmitting={isSubmitting}
+            onSubmit={handleSubmit}
+            onCancel={formDialog.close}
+          />
+        </DialogContent>
+      </Dialog>
+    </Root>
+  );
+}
