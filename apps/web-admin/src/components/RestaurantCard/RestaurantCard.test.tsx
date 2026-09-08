@@ -12,7 +12,7 @@ const restaurant = {
   address: '123 Main St',
   timezone: 'America/New_York',
   deviceAuthRequired: false,
-  createdAt: '2026-01-01',
+  createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-01'),
 };
 
 const renderWithTheme = (component: React.ReactNode) =>

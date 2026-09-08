@@ -11,7 +11,7 @@ const staff = {
   companyId: 'c1',
   name: 'Alice',
   weeklyHourCap: 40,
-  createdAt: '2026-01-01',
+  createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-01'),
 };
 
 const renderWithTheme = (component: React.ReactNode) =>

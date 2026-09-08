@@ -6,8 +6,8 @@ import { theme } from '@shift-tracker/ui';
 import { StaffTable } from './StaffTable';
 
 const staffList = [
-  { id: 's1', restaurantId: 'r1', companyId: 'c1', name: 'Alice', weeklyHourCap: 40, createdAt: '2026-01-01' },
-  { id: 's2', restaurantId: 'r1', companyId: 'c1', name: 'Bob', weeklyHourCap: undefined, createdAt: '2026-01-02' },
+  { id: 's1', restaurantId: 'r1', companyId: 'c1', name: 'Alice', weeklyHourCap: 40, createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-01') },
+  { id: 's2', restaurantId: 'r1', companyId: 'c1', name: 'Bob', weeklyHourCap: undefined, createdAt: new Date('2026-01-02'), updatedAt: new Date('2026-01-02') },
 ];
 
 const renderWithTheme = (component: React.ReactNode) =>
