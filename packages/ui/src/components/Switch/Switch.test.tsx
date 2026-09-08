@@ -37,11 +37,19 @@ describe('Switch', () => {
     expect(screen.getByRole('checkbox')).toBeDisabled();
   });
 
-  it('accepts error prop', () => {
+  it('applies error class to switchBase slot when error prop is true', () => {
     const { container } = renderWithTheme(
       <Switch checked={false} onChange={() => {}} error={true} label="Error" />
     );
-    const switchElement = container.querySelector('.Mui-error');
-    expect(switchElement).toBeInTheDocument();
+    const switchBase = container.querySelector('.MuiSwitch-switchBase');
+    expect(switchBase).toHaveClass('Mui-error');
+  });
+
+  it('does not apply error class when error prop is false', () => {
+    const { container } = renderWithTheme(
+      <Switch checked={false} onChange={() => {}} error={false} label="Normal" />
+    );
+    const switchBase = container.querySelector('.MuiSwitch-switchBase');
+    expect(switchBase).not.toHaveClass('Mui-error');
   });
 });

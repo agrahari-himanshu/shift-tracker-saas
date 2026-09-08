@@ -26,7 +26,11 @@ export const Switch = memo(function Switch({
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
           disabled={disabled}
-          className={error ? 'Mui-error' : undefined}
+          slotProps={{
+            switchBase: {
+              className: error ? 'Mui-error' : undefined,
+            },
+          }}
         />
       }
       label={label}
