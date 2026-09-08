@@ -142,4 +142,60 @@ export class StaffService {
     const staff = await this.getById(staffId);
     return bcrypt.compare(pin, staff.pinHash);
   }
+
+  /**
+   * `POST /staff/identify` (TDD §5/§9) — resolves which staff member(s) in a single restaurant
+   * a kiosk-entered PIN belongs to. `pinHash` is bcrypt (salted per call, TDD §6), so this can't
+   * be an indexed hash lookup: fetch every non-deleted staff row for the device's restaurant and
+   * `bcrypt.compare` the entered PIN against each one, mirroring exactly the approach
+   * `TimeLogsService.verifyStaffAndPin` already uses for a single known staff id. PIN
+   * uniqueness is enforced per-restaurant at creation (`@@unique([restaurantId, pinHash])`), so
+   * in the common case this resolves to zero or one match; it returns an array rather than a
+   * single record because two different plaintext PINs can theoretically share a bcrypt hash
+   * collision-free but the reverse (verifying membership) must never assume uniqueness that the
+   * schema doesn't actually guarantee at the plaintext level.
+   */
+  async identifyByPin(restaurantId: string, pin: string) {
+    const candidates = await this.prisma.staff.findMany({
+      where: { restaurantId, isDeleted: false },
+    });
+
+    const matches: (typeof candidates)[number][] = [];
+    for (const candidate of candidates) {
+      if (await bcrypt.compare(pin, candidate.pinHash)) {
+        matches.push(candidate);
+      }
+    }
+    return matches;
+  }
+
+  /**
+   * `GET /staff/:id/current-status` (TDD §5's API surface table, §9's revision note,
+   * product-owner decision 2026-09-08) — resolves the resync gap where the kiosk's
+   * `useTimeTracking` handled a `clock-in` 409 by asserting `CLOCKED_IN` locally without
+   * checking whether a break had also started on the other device in the meantime. Derives
+   * status from the same open-`TimeLog`/break-segment data the four punch endpoints
+   * (`TimeLogsService`) already write — no separate status column exists or is needed:
+   * `CLOCKED_OUT` (no open TimeLog), `CLOCKED_IN` (open TimeLog, no open break), `ON_BREAK`
+   * (open TimeLog, open break segment). Verifies the staff row belongs to the device's own
+   * `restaurantId` and 404s (never 403) otherwise, exactly like every other cross-tenant staff
+   * lookup in this codebase (`getById`, `TimeLogsService.verifyStaffAndPin`).
+   */
+  async getCurrentStatus(staffId: string, restaurantId: string) {
+    const staff = await this.prisma.staff.findUnique({ where: { id: staffId } });
+    if (!staff || staff.restaurantId !== restaurantId || staff.isDeleted) {
+      throw new NotFoundException();
+    }
+
+    const openTimeLog = await this.prisma.timeLog.findFirst({
+      where: { staffId, restaurantId, clockOutAt: null },
+    });
+
+    if (!openTimeLog) {
+      return { staffId, status: 'CLOCKED_OUT' as const, timeLog: null };
+    }
+
+    const status = openTimeLog.breakStartAt && !openTimeLog.breakEndAt ? ('ON_BREAK' as const) : ('CLOCKED_IN' as const);
+    return { staffId, status, timeLog: openTimeLog };
+  }
 }
