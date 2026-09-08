@@ -96,15 +96,15 @@ describe('schedules-ai (e2e)', () => {
     expect(typeof jobId).toBe('string');
 
     await waitFor(async () => {
-      const rows = await tenantContextStorage.run({ companyId: owner.companyId }, () =>
-        prisma.shift.findMany({ where: { draftBatchId: jobId } }),
-      );
+      const rows = await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
+        return await prisma.shift.findMany({ where: { draftBatchId: jobId } });
+      });
       return rows.length === 1;
     });
 
-    const draftRows = await tenantContextStorage.run({ companyId: owner.companyId }, () =>
-      prisma.shift.findMany({ where: { draftBatchId: jobId } }),
-    );
+    const draftRows = await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
+      return await prisma.shift.findMany({ where: { draftBatchId: jobId } });
+    });
     expect(draftRows).toHaveLength(1);
     expect(draftRows[0].source).toBe('AI_GENERATED');
     expect(draftRows[0].publishedAt).toBeNull();
@@ -122,9 +122,9 @@ describe('schedules-ai (e2e)', () => {
       .expect(201);
     expect(publishRes.body.publishedCount).toBe(1);
 
-    const publishedRows = await tenantContextStorage.run({ companyId: owner.companyId }, () =>
-      prisma.shift.findMany({ where: { draftBatchId: jobId } }),
-    );
+    const publishedRows = await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
+      return await prisma.shift.findMany({ where: { draftBatchId: jobId } });
+    });
     expect(publishedRows[0].publishedAt).not.toBeNull();
 
     const auditAfterPublish = await prisma.auditLog.findMany({ where: { action: 'shift.published' } });
