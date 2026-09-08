@@ -1,4 +1,5 @@
 import { Components, Theme } from '@mui/material/styles';
+import { marineColors } from '../palette';
 
 export const MuiSwitch: Components<Theme>['MuiSwitch'] = {
   defaultProps: {
@@ -14,16 +15,16 @@ export const MuiSwitch: Components<Theme>['MuiSwitch'] = {
       padding: 3,
       '&.Mui-checked': {
         transform: 'translateX(16px)',
-        color: '#fff',
+        color: marineColors.white,
         '& + .MuiSwitch-track': {
-          backgroundColor: '#1E6286', // --primary
+          backgroundColor: marineColors.primary,
           opacity: 1,
           border: 0,
         },
       },
       '&.Mui-checked.Mui-error': {
         '& + .MuiSwitch-track': {
-          backgroundColor: '#FF6060', // --error
+          backgroundColor: marineColors.error,
         },
       },
       '&.Mui-disabled': {
@@ -37,8 +38,25 @@ export const MuiSwitch: Components<Theme>['MuiSwitch'] = {
     },
     track: {
       borderRadius: 100,
-      backgroundColor: '#C1C3C4', // --mid-gray
+      backgroundColor: marineColors.midGray,
       opacity: 1,
+    },
+  },
+};
+
+/**
+ * Switch-specific FormControlLabel styling. The Design System specifies a 12px
+ * control-to-label gap for Switch, whereas Checkbox uses 8px (see MuiCheckbox.ts).
+ *
+ * MUI's theme has a single `MuiFormControlLabel` slot shared by both controls, so
+ * this cannot be registered as its own theme key. It is instead applied by the
+ * Switch component's own styled wrapper (see components/Switch/Switch.styles.ts),
+ * which overrides the 8px theme default.
+ */
+export const MuiFormControlLabelSwitch = {
+  styleOverrides: {
+    root: {
+      gap: '12px',
     },
   },
 };

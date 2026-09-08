@@ -1,6 +1,7 @@
+import { Components, Theme } from '@mui/material/styles';
 import { marineColors } from '../palette';
 
-export const MuiCheckbox = {
+export const MuiCheckbox: Components<Theme>['MuiCheckbox'] = {
   styleOverrides: {
     root: {
       color: marineColors.darkGray,
@@ -22,7 +23,7 @@ export const MuiCheckbox = {
   },
 };
 
-export const MuiFormControlLabel = {
+export const MuiFormControlLabel: Components<Theme>['MuiFormControlLabel'] = {
   styleOverrides: {
     root: {
       gap: '8px',
