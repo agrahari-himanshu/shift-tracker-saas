@@ -9,6 +9,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { TenantGuard } from '../common/tenant/tenant.guard';
+import { CompanySuspensionService } from '../common/tenant/company-suspension.service';
 import { PlatformAdminGuard } from '../platform-admin/platform-admin.guard';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RateLimiterService } from '@shift-tracker/rate-limiter';
@@ -40,6 +41,7 @@ import { RestaurantManagerModule } from '../restaurants/restaurant-manager.modul
     JwtAuthGuard,
     RolesGuard,
     TenantGuard,
+    CompanySuspensionService,
     PlatformAdminGuard,
     RateLimiterService,
   ],
@@ -49,6 +51,7 @@ import { RestaurantManagerModule } from '../restaurants/restaurant-manager.modul
     JwtAuthGuard,
     RolesGuard,
     TenantGuard,
+    CompanySuspensionService,
     PlatformAdminGuard,
     RateLimiterService,
     JwtModule,

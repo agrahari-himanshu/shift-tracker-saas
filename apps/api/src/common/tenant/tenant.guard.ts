@@ -1,15 +1,16 @@
 import { CanActivate, ExecutionContext, Injectable, ForbiddenException } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { PrismaService } from '../prisma/prisma.service';
 import { setTenantContext } from './tenant-context';
-import { CompanySuspendedException } from '../exceptions/domain.exceptions';
+import { CompanySuspensionService } from './company-suspension.service';
 
 /**
- * TDD §4.1: resolves `companyId` from the authenticated user's JWT (device tokens are a
- * later-phase concern, not touched here) BEFORE the handler runs, and:
- *  1. Loads the resolved Company's `status` and throws `CompanySuspendedException` (403) if
- *     `SUSPENDED` — this runs before any tenant-scoped Prisma query, so a suspended company's
- *     Owners/Managers are blocked everywhere, not just at login.
+ * TDD §4.1: resolves `companyId` from the authenticated user's JWT (device tokens go through
+ * the sibling `DeviceAuthGuard` instead) BEFORE the handler runs, and:
+ *  1. Delegates to the shared `CompanySuspensionService.assertNotSuspended` (throws
+ *     `CompanySuspendedException`, 403) — this runs before any tenant-scoped Prisma query, so a
+ *     suspended company's Owners/Managers are blocked everywhere, not just at login. Kept as a
+ *     shared service (rather than inlined here) so `DeviceAuthGuard` enforces the identical
+ *     check for device-authenticated kiosk requests without duplicating it.
  *  2. Populates the AsyncLocalStorage tenant context the Prisma middleware reads from.
  *
  * Must run AFTER `JwtAuthGuard` (needs `req.user` populated) and only on company-scoped
@@ -19,7 +20,7 @@ import { CompanySuspendedException } from '../exceptions/domain.exceptions';
 @Injectable()
 export class TenantGuard implements CanActivate {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly companySuspension: CompanySuspensionService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext('TenantGuard');
@@ -33,15 +34,7 @@ export class TenantGuard implements CanActivate {
       throw new ForbiddenException('No company context on this request.');
     }
 
-    // Company is not itself a tenant-scoped model (§4.1's TENANT_SCOPED_MODELS list), so this
-    // lookup is legal on the default PrismaService without a companyId already in context.
-    const company = await this.prisma.company.findUnique({ where: { id: user.companyId } });
-    if (!company) {
-      throw new ForbiddenException('No company context on this request.');
-    }
-    if (company.status === 'SUSPENDED') {
-      throw new CompanySuspendedException();
-    }
+    await this.companySuspension.assertNotSuspended(user.companyId);
 
     setTenantContext({
       companyId: user.companyId,
