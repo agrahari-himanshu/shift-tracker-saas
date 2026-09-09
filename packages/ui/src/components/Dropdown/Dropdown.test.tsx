@@ -36,4 +36,25 @@ describe('Dropdown', () => {
     );
     expect(screen.getByText('Required')).toBeInTheDocument();
   });
+
+  it('supports multi-select mode with array values', async () => {
+    const user = userEvent.setup();
+    const handleChange = vi.fn();
+    renderWithTheme(
+      <Dropdown
+        label="Select options"
+        value={['UP', 'DOWN']}
+        options={options}
+        onChange={handleChange}
+        multiple
+      />,
+    );
+    // Verify initial selected values render correctly
+    expect(screen.getByText('Up, Down')).toBeInTheDocument();
+    // Click to open and select an additional option
+    await user.click(screen.getByRole('combobox'));
+    await user.click(screen.getByRole('option', { name: 'Nearest' }));
+    // Verify onChange is called with all three selected values
+    expect(handleChange).toHaveBeenCalledWith(['UP', 'DOWN', 'NEAREST']);
+  });
 });
