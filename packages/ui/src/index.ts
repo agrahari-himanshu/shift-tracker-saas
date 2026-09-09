@@ -26,6 +26,9 @@ export type { CheckboxProps } from './components/Checkbox';
 export { Switch } from './components/Switch';
 export type { SwitchProps } from './components/Switch';
 
+export { Dropdown } from './components/Dropdown';
+export type { DropdownProps, DropdownOption } from './components/Dropdown';
+
 export { Chip } from './components/Chip';
 export type { ChipProps } from './components/Chip';
 
