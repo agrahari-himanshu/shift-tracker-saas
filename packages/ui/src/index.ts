@@ -62,6 +62,9 @@ export type { LoaderProps } from './components/Loader';
 export { Tooltip } from './components/Tooltip';
 export type { TooltipProps } from './components/Tooltip';
 
+export { ToggleButtonGroup } from './components/ToggleButtonGroup';
+export type { ToggleButtonGroupProps, ToggleOption } from './components/ToggleButtonGroup';
+
 export { ToastHost } from './components/ToastHost';
 
 export { EmptyState } from './components/EmptyState';
