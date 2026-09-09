@@ -22,13 +22,16 @@ export interface ScheduleManagementViewProps {
  * schedule view. Owns local UI state: selected week, which dialog is open,
  * which shift is being edited.
  *
- * Scope trim: `useShiftManagement`'s `updateShift` is not yet wired to an
- * edit-existing-shift flow — clicking an existing `ShiftBlock` currently does
- * nothing (`onShiftClick={() => {}}`), so `updateShift` is intentionally not
- * destructured here (would otherwise trip `noUnusedLocals`). The slot-click
- * (create) path is fully wired end-to-end; wiring `onShiftClick` to open
- * `ShiftFormDialog` in edit mode + call `updateShift` is a small, mechanical
- * follow-up using the same dialog.
+ * Scope trim: `useShiftManagement`'s `updateShift` and `deleteShift` are not
+ * yet wired to an edit/delete-existing-shift flow — clicking an existing
+ * `ShiftBlock` currently does nothing (`onShiftClick={() => {}}`), so neither
+ * is destructured here (would otherwise trip `noUnusedLocals`). A manually
+ * created shift can currently only be removed by discarding its entire AI
+ * draft batch or going around this UI — there is no per-shift delete path.
+ * The slot-click (create) path is fully wired end-to-end; wiring
+ * `onShiftClick` to open `ShiftFormDialog` in edit mode + call
+ * `updateShift`/`deleteShift` is a small, mechanical follow-up using the
+ * same dialog.
  */
 export function ScheduleManagementView({ restaurantId }: ScheduleManagementViewProps) {
   const {
