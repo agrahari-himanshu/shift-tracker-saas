@@ -32,19 +32,19 @@ const renderWithTheme = (component: React.ReactNode) =>
 describe('RestaurantTable', () => {
   it('renders a row per restaurant', () => {
     renderWithTheme(
-      <RestaurantTable restaurantList={restaurantList} isLoading={false} onEdit={vi.fn()} onDelete={vi.fn()} onSchedule={vi.fn()} />,
+      <RestaurantTable restaurantList={restaurantList} isLoading={false} onEdit={vi.fn()} onDelete={vi.fn()} onSchedule={vi.fn()} onStaff={vi.fn()} />,
     );
     expect(screen.getByText('Main St')).toBeInTheDocument();
     expect(screen.getByText('Uptown')).toBeInTheDocument();
   });
 
   it('shows a loading state instead of the empty message while loading', () => {
-    renderWithTheme(<RestaurantTable restaurantList={[]} isLoading onEdit={vi.fn()} onDelete={vi.fn()} onSchedule={vi.fn()} />);
+    renderWithTheme(<RestaurantTable restaurantList={[]} isLoading onEdit={vi.fn()} onDelete={vi.fn()} onSchedule={vi.fn()} onStaff={vi.fn()} />);
     expect(screen.getByText(/loading/i)).toBeInTheDocument();
   });
 
   it('shows an empty state when there are no restaurants and it is not loading', () => {
-    renderWithTheme(<RestaurantTable restaurantList={[]} isLoading={false} onEdit={vi.fn()} onDelete={vi.fn()} onSchedule={vi.fn()} />);
+    renderWithTheme(<RestaurantTable restaurantList={[]} isLoading={false} onEdit={vi.fn()} onDelete={vi.fn()} onSchedule={vi.fn()} onStaff={vi.fn()} />);
     expect(screen.getByText(/no restaurants yet/i)).toBeInTheDocument();
   });
 
@@ -53,7 +53,7 @@ describe('RestaurantTable', () => {
     const onEdit = vi.fn();
     const onDelete = vi.fn();
     renderWithTheme(
-      <RestaurantTable restaurantList={restaurantList} isLoading={false} onEdit={onEdit} onDelete={onDelete} onSchedule={vi.fn()} />,
+      <RestaurantTable restaurantList={restaurantList} isLoading={false} onEdit={onEdit} onDelete={onDelete} onSchedule={vi.fn()} onStaff={vi.fn()} />,
     );
 
     const editButtons = screen.getAllByRole('button', { name: /edit/i });
@@ -63,5 +63,24 @@ describe('RestaurantTable', () => {
     const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
     await user.click(deleteButtons[0]);
     expect(onDelete).toHaveBeenCalledWith('r1');
+  });
+
+  it('calls onStaff(id) from row actions', async () => {
+    const user = userEvent.setup();
+    const onStaff = vi.fn();
+    renderWithTheme(
+      <RestaurantTable
+        restaurantList={restaurantList}
+        isLoading={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onSchedule={vi.fn()}
+        onStaff={onStaff}
+      />,
+    );
+
+    const staffButtons = screen.getAllByRole('button', { name: /staff/i });
+    await user.click(staffButtons[0]);
+    expect(onStaff).toHaveBeenCalledWith('r1');
   });
 });

@@ -1,6 +1,7 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route } from 'react-router';
 import { AuthProvider } from '@/contexts/AuthContext';
+import { useAuth } from '@/hooks/useAuth';
 
 // Route-based code splitting (frontend TDD §7.3) — every Page is its own lazy
 // chunk; the Suspense boundary lives here, once, at the router level.
@@ -32,24 +33,46 @@ const PayrollPolicySettingsPage = lazy(() =>
   import('@/pages/PayrollPolicySettingsPage').then((m) => ({ default: m.PayrollPolicySettingsPage })),
 );
 
+/**
+ * Runs the one-time silent-refresh bootstrap (`useAuth().bootstrap`) before
+ * any route renders, so a route guard (`useRequireRole`) never sees the
+ * pre-bootstrap "no user yet" state and redirects to /login out from under
+ * a session that the httpOnly refresh cookie could have restored.
+ */
+function AuthBootstrap({ children }: { children: ReactNode }) {
+  const { bootstrap, isBootstrapping } = useAuth();
+
+  useEffect(() => {
+    bootstrap();
+    // Intentionally run once on mount only — bootstrap() reads no props/state
+    // that would need this effect to re-run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (isBootstrapping) return null;
+  return <>{children}</>;
+}
+
 export function App() {
   return (
     <AuthProvider>
-      <Suspense fallback={<div>Loading...</div>}>
-        <Routes>
-          <Route index element={<DashboardPage />} />
-          <Route path="/signup" element={<SignupPage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/companies/:companyId/team" element={<TeamManagementPage />} />
-          <Route path="/restaurants/:restaurantId/devices" element={<DeviceManagementPage />} />
-          <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
-          <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
-          <Route path="/restaurants/:restaurantId/schedule" element={<ScheduleManagementPage />} />
-          <Route path="/companies/:companyId/payroll-policy" element={<PayrollPolicySettingsPage />} />
-        </Routes>
-      </Suspense>
+      <AuthBootstrap>
+        <Suspense fallback={<div>Loading...</div>}>
+          <Routes>
+            <Route index element={<DashboardPage />} />
+            <Route path="/signup" element={<SignupPage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/companies/:companyId/team" element={<TeamManagementPage />} />
+            <Route path="/restaurants/:restaurantId/devices" element={<DeviceManagementPage />} />
+            <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
+            <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
+            <Route path="/restaurants/:restaurantId/schedule" element={<ScheduleManagementPage />} />
+            <Route path="/companies/:companyId/payroll-policy" element={<PayrollPolicySettingsPage />} />
+          </Routes>
+        </Suspense>
+      </AuthBootstrap>
     </AuthProvider>
   );
 }

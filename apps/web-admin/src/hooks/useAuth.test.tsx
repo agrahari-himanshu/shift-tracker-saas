@@ -4,6 +4,7 @@ import { ReactNode } from 'react';
 import { AuthProvider } from '../contexts/AuthContext';
 import { useAuth } from './useAuth';
 import { authService } from '../services/authService';
+import { attemptSessionRefresh, wsClient } from '../services/apiClient';
 import { getAccessToken, setAccessToken } from '../services/tokenStore';
 
 vi.mock('../services/authService', () => ({
@@ -16,6 +17,11 @@ vi.mock('../services/authService', () => ({
     forgotPassword: vi.fn(),
     resetPassword: vi.fn(),
   },
+}));
+
+vi.mock('../services/apiClient', () => ({
+  attemptSessionRefresh: vi.fn(),
+  wsClient: { connect: vi.fn(), disconnect: vi.fn() },
 }));
 
 const wrapper = ({ children }: { children: ReactNode }) => <AuthProvider>{children}</AuthProvider>;
@@ -89,6 +95,48 @@ describe('useAuth', () => {
 
     expect(result.current.isAuthenticated).toBe(false);
     expect(getAccessToken()).toBeNull();
+  });
+
+  it('login/signup connect the WS client; logout disconnects it', async () => {
+    (authService.login as ReturnType<typeof vi.fn>).mockResolvedValue(authResponse);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await result.current.login({ email: 'owner@acme.com', password: 'longenough1' });
+    });
+    expect(wsClient.connect).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.logout();
+    });
+    expect(wsClient.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('bootstrap restores user/memberships and connects WS when a session refresh succeeds', async () => {
+    (attemptSessionRefresh as ReturnType<typeof vi.fn>).mockResolvedValue(authResponse);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    expect(result.current.isBootstrapping).toBe(true);
+    await act(async () => {
+      await result.current.bootstrap();
+    });
+
+    expect(result.current.isBootstrapping).toBe(false);
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(wsClient.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('bootstrap leaves the session unauthenticated when there is no valid refresh cookie', async () => {
+    (attemptSessionRefresh as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await result.current.bootstrap();
+    });
+
+    expect(result.current.isBootstrapping).toBe(false);
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(wsClient.connect).not.toHaveBeenCalled();
   });
 
   it('emailVerified is false when emailVerifiedAt is null', async () => {

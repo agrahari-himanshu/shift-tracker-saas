@@ -51,3 +51,63 @@ describe('ApiClient error handling', () => {
     });
   });
 });
+
+describe('ApiClient 401 retry-once', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('retries the request once after onUnauthorized resolves true', async () => {
+    const onUnauthorized = vi.fn().mockResolvedValue(true);
+    const client = new ApiClient({ baseUrl: 'http://localhost:3000', onUnauthorized });
+    (fetch as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(jsonResponse(401, { statusCode: 401, message: 'Unauthorized' }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+
+    const result = await client.get('/anything');
+
+    expect(result).toEqual({ ok: true });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a second time if the retried request also 401s', async () => {
+    const onUnauthorized = vi.fn().mockResolvedValue(true);
+    const client = new ApiClient({ baseUrl: 'http://localhost:3000', onUnauthorized });
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse(401, { statusCode: 401, message: 'Unauthorized' }));
+
+    await expect(client.get('/anything')).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('propagates the 401 without retrying when onUnauthorized resolves false', async () => {
+    const onUnauthorized = vi.fn().mockResolvedValue(false);
+    const client = new ApiClient({ baseUrl: 'http://localhost:3000', onUnauthorized });
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse(401, { statusCode: 401, message: 'Unauthorized' }));
+
+    await expect(client.get('/anything')).rejects.toMatchObject({ status: 401 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('dedupes concurrent 401s onto a single onUnauthorized call', async () => {
+    let resolveRefresh: (value: boolean) => void = () => {};
+    const onUnauthorized = vi.fn().mockImplementation(() => new Promise<boolean>((resolve) => (resolveRefresh = resolve)));
+    const client = new ApiClient({ baseUrl: 'http://localhost:3000', onUnauthorized });
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse(401, { statusCode: 401, message: 'Unauthorized' }));
+
+    const first = client.get('/one');
+    const second = client.get('/two');
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveRefresh(false);
+
+    await expect(first).rejects.toMatchObject({ status: 401 });
+    await expect(second).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+});

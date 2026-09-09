@@ -18,8 +18,12 @@ function useAuthContextValue({ initialUser = null, initialMemberships = [] }: Au
   const [user, setUser] = useState<UserResponseDto | null>(initialUser);
   const [memberships, setMemberships] = useState<AuthMembershipDto[]>(initialMemberships);
   const [isLoading, setIsLoading] = useState(false);
+  // Starts true so route guards (`useRequireRole`) hold off redirecting to
+  // /login until the one-time silent-refresh bootstrap (`useAuth().bootstrap`)
+  // has had a chance to restore a session from the httpOnly refresh cookie.
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
 
-  return { user, setUser, memberships, setMemberships, isLoading, setIsLoading };
+  return { user, setUser, memberships, setMemberships, isLoading, setIsLoading, isBootstrapping, setIsBootstrapping };
 }
 
 export const [AuthProvider, useAuthContext] = createContainer(useAuthContextValue);

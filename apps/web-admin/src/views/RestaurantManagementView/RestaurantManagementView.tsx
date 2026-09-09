@@ -71,6 +71,13 @@ export function RestaurantManagementView() {
     [navigate],
   );
 
+  const handleStaff = useCallback(
+    (id: string) => {
+      navigate(`/restaurants/${id}/staff`);
+    },
+    [navigate],
+  );
+
   return (
     <Root>
       <Header>
@@ -86,6 +93,7 @@ export function RestaurantManagementView() {
         onEdit={handleOpenEdit}
         onDelete={handleDelete}
         onSchedule={handleSchedule}
+        onStaff={handleStaff}
       />
 
       <Dialog open={formDialog.isOpen} onClose={formDialog.close}>

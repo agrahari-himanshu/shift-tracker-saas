@@ -7,6 +7,15 @@
 export interface ApiClientConfig {
   baseUrl: string;
   getAuthToken?: () => string | null;
+  /**
+   * Called once on a 401 response, before the caller sees an ApiError.
+   * Resolve `true` to retry the original request (with a freshly read auth
+   * token) once; resolve `false` (or omit this config) to let the 401
+   * propagate as normal. Lets a consuming app wire silent access-token
+   * refresh (e.g. via an httpOnly refresh cookie) without this shared
+   * client knowing anything about that app's auth flow.
+   */
+  onUnauthorized?: () => Promise<boolean>;
 }
 
 /**
@@ -32,10 +41,48 @@ export class ApiError extends Error {
 export class ApiClient {
   private baseUrl: string;
   private getAuthToken: () => string | null;
+  private onUnauthorized?: () => Promise<boolean>;
+  // Dedupes concurrent 401s onto a single in-flight refresh: if three requests
+  // 401 at once, all three await the same `onUnauthorized()` call and either
+  // all retry or all fail together, rather than racing separate refreshes.
+  private unauthorizedRetryPromise: Promise<boolean> | null = null;
 
   constructor(config: ApiClientConfig) {
     this.baseUrl = config.baseUrl;
     this.getAuthToken = config.getAuthToken || (() => null);
+    this.onUnauthorized = config.onUnauthorized;
+  }
+
+  /**
+   * Shared fetch + 401-retry-once path for the JSON verb methods below.
+   * `downloadBlob` doesn't go through this — a mid-download token refresh
+   * isn't worth the complexity for the CSV-export use case it serves.
+   */
+  private async request<T>(method: string, path: string, body?: unknown, init?: RequestInit, isRetry = false): Promise<T> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method,
+      credentials: 'include',
+      ...init,
+      headers: { ...this.getHeaders(), ...init?.headers },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+
+    if (!response.ok) {
+      if (response.status === 401 && this.onUnauthorized && !isRetry) {
+        if (!this.unauthorizedRetryPromise) {
+          this.unauthorizedRetryPromise = this.onUnauthorized().finally(() => {
+            this.unauthorizedRetryPromise = null;
+          });
+        }
+        const shouldRetry = await this.unauthorizedRetryPromise;
+        if (shouldRetry) {
+          return this.request<T>(method, path, body, init, true);
+        }
+      }
+      throw await this.buildError(response);
+    }
+
+    return response.json();
   }
 
   /**
@@ -81,17 +128,7 @@ export class ApiClient {
    * @returns Parsed JSON response
    */
   async get<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'GET',
-      ...init,
-      headers: { ...this.getHeaders(), ...init?.headers },
-    });
-
-    if (!response.ok) {
-      throw await this.buildError(response);
-    }
-
-    return response.json();
+    return this.request<T>('GET', path, undefined, init);
   }
 
   /**
@@ -102,18 +139,7 @@ export class ApiClient {
    * @returns Parsed JSON response
    */
   async post<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'POST',
-      ...init,
-      headers: { ...this.getHeaders(), ...init?.headers },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-
-    if (!response.ok) {
-      throw await this.buildError(response);
-    }
-
-    return response.json();
+    return this.request<T>('POST', path, body, init);
   }
 
   /**
@@ -124,18 +150,7 @@ export class ApiClient {
    * @returns Parsed JSON response
    */
   async patch<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'PATCH',
-      ...init,
-      headers: { ...this.getHeaders(), ...init?.headers },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-
-    if (!response.ok) {
-      throw await this.buildError(response);
-    }
-
-    return response.json();
+    return this.request<T>('PATCH', path, body, init);
   }
 
   /**
@@ -146,18 +161,7 @@ export class ApiClient {
    * @returns Parsed JSON response
    */
   async put<T>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'PUT',
-      ...init,
-      headers: { ...this.getHeaders(), ...init?.headers },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-
-    if (!response.ok) {
-      throw await this.buildError(response);
-    }
-
-    return response.json();
+    return this.request<T>('PUT', path, body, init);
   }
 
   /**
@@ -167,17 +171,7 @@ export class ApiClient {
    * @returns Parsed JSON response
    */
   async delete<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'DELETE',
-      ...init,
-      headers: { ...this.getHeaders(), ...init?.headers },
-    });
-
-    if (!response.ok) {
-      throw await this.buildError(response);
-    }
-
-    return response.json();
+    return this.request<T>('DELETE', path, undefined, init);
   }
 
   /**
@@ -189,6 +183,7 @@ export class ApiClient {
   async downloadBlob(path: string): Promise<Blob> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: 'GET',
+      credentials: 'include',
       headers: this.getHeaders(),
     });
 

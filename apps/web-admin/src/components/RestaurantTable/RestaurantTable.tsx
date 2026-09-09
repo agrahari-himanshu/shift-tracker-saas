@@ -9,6 +9,7 @@ export interface RestaurantTableProps {
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
   onSchedule: (id: string) => void;
+  onStaff: (id: string) => void;
 }
 
 /**
@@ -22,6 +23,7 @@ export const RestaurantTable = memo(function RestaurantTable({
   onEdit,
   onDelete,
   onSchedule,
+  onStaff,
 }: RestaurantTableProps) {
   const columns: DataTableColumn<RestaurantResponseDto>[] = [
     { key: 'name', label: 'Name' },
@@ -37,6 +39,9 @@ export const RestaurantTable = memo(function RestaurantTable({
       emptyMessage={isLoading ? 'Loading…' : 'No restaurants yet.'}
       renderRowActions={(restaurant) => (
         <RowActions>
+          <Button variant="text" onClick={() => onStaff(restaurant.id)}>
+            Staff
+          </Button>
           <Button variant="text" onClick={() => onSchedule(restaurant.id)}>
             Schedule
           </Button>
