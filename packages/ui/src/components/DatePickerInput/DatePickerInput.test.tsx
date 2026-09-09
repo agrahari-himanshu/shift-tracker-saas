@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '../../theme';
 import { DatePickerInput } from './DatePickerInput';
@@ -13,12 +12,11 @@ describe('DatePickerInput', () => {
     expect(screen.getByLabelText('Week start')).toHaveValue('2026-09-14');
   });
 
-  it('calls onChange with the new ISO date string', async () => {
-    const user = userEvent.setup();
+  it('calls onChange with the new ISO date string', () => {
     const handleChange = vi.fn();
     renderWithTheme(<DatePickerInput label="Week start" value="" onChange={handleChange} />);
     const input = screen.getByLabelText('Week start');
-    await user.type(input, '09/14/2026');
+    fireEvent.change(input, { target: { value: '2026-09-14' } });
     expect(handleChange).toHaveBeenCalledWith('2026-09-14');
   });
 
