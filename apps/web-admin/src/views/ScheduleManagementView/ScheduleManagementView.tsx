@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Typography } from '@mui/material';
-import { Button, useDisclosure } from '@shift-tracker/ui';
+import { Button, Loader, useDisclosure, useToast } from '@shift-tracker/ui';
 import { useShiftManagement } from '../../hooks/useShiftManagement';
 import { useStaffManagement } from '../../hooks/useStaffManagement';
 import { WeeklyCalendarGrid } from '../../components/WeeklyCalendarGrid';
@@ -34,6 +34,7 @@ export function ScheduleManagementView({ restaurantId }: ScheduleManagementViewP
   const {
     shifts,
     draftShifts,
+    isLoading,
     isGenerating,
     activeJobId,
     createShift,
@@ -42,6 +43,7 @@ export function ScheduleManagementView({ restaurantId }: ScheduleManagementViewP
     discardAiDraft,
   } = useShiftManagement(restaurantId);
   const { staffList } = useStaffManagement(restaurantId);
+  const toast = useToast();
 
   const [weekStartDate, setWeekStartDate] = useState(() => getMondayOfWeek(new Date()));
   const shiftDialog = useDisclosure();
@@ -71,11 +73,13 @@ export function ScheduleManagementView({ restaurantId }: ScheduleManagementViewP
           endTime: toIsoInstant(values.date, values.endTime),
         });
         shiftDialog.close();
+      } catch {
+        toast.show('Failed to create shift', 'error');
       } finally {
         setIsSubmittingShift(false);
       }
     },
-    [createShift, shiftDialog],
+    [createShift, shiftDialog, toast],
   );
 
   const handleAiGenerateSubmit = useCallback(
@@ -84,21 +88,25 @@ export function ScheduleManagementView({ restaurantId }: ScheduleManagementViewP
       try {
         await generateAiDraft(values);
         aiDialog.close();
+      } catch {
+        toast.show('Failed to start AI schedule generation', 'error');
       } finally {
         setIsSubmittingAiGenerate(false);
       }
     },
-    [generateAiDraft, aiDialog],
+    [generateAiDraft, aiDialog, toast],
   );
 
   const handlePublish = useCallback(async () => {
     setIsPublishing(true);
     try {
       await publishAiDraft();
+    } catch {
+      toast.show('Failed to publish schedule', 'error');
     } finally {
       setIsPublishing(false);
     }
-  }, [publishAiDraft]);
+  }, [publishAiDraft, toast]);
 
   return (
     <Root>
@@ -117,20 +125,26 @@ export function ScheduleManagementView({ restaurantId }: ScheduleManagementViewP
         </HeaderActions>
       </Header>
 
-      <AiDraftReviewBanner
-        draftShiftCount={draftShifts.length}
-        isPublishing={isPublishing}
-        onPublish={handlePublish}
-        onDiscard={discardAiDraft}
-      />
+      {isLoading ? (
+        <Loader label="Loading schedule…" />
+      ) : (
+        <>
+          <AiDraftReviewBanner
+            draftShiftCount={draftShifts.length}
+            isPublishing={isPublishing}
+            onPublish={handlePublish}
+            onDiscard={discardAiDraft}
+          />
 
-      <WeeklyCalendarGrid
-        weekStartDate={weekStartDate}
-        staffList={staffList.map((staff) => ({ id: staff.id, name: staff.name }))}
-        shifts={visibleShifts}
-        onSlotClick={handleSlotClick}
-        onShiftClick={() => {}}
-      />
+          <WeeklyCalendarGrid
+            weekStartDate={weekStartDate}
+            staffList={staffList.map((staff) => ({ id: staff.id, name: staff.name }))}
+            shifts={visibleShifts}
+            onSlotClick={handleSlotClick}
+            onShiftClick={() => {}}
+          />
+        </>
+      )}
 
       <ShiftFormDialog
         open={shiftDialog.isOpen}

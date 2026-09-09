@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { Typography, Dialog, DialogTitle, DialogContent } from '@mui/material';
 import { Button, useDisclosure } from '@shift-tracker/ui';
 import { useRestaurantManagement } from '../../hooks/useRestaurantManagement';
@@ -16,6 +17,7 @@ import { Header, Root } from './RestaurantManagementView.styles';
 export function RestaurantManagementView() {
   const { restaurantList, isLoading, createRestaurant, updateRestaurant, deleteRestaurant } =
     useRestaurantManagement();
+  const navigate = useNavigate();
   const formDialog = useDisclosure();
   const [editingRestaurantId, setEditingRestaurantId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -62,6 +64,13 @@ export function RestaurantManagementView() {
     [deleteRestaurant],
   );
 
+  const handleSchedule = useCallback(
+    (id: string) => {
+      navigate(`/restaurants/${id}/schedule`);
+    },
+    [navigate],
+  );
+
   return (
     <Root>
       <Header>
@@ -76,6 +85,7 @@ export function RestaurantManagementView() {
         isLoading={isLoading}
         onEdit={handleOpenEdit}
         onDelete={handleDelete}
+        onSchedule={handleSchedule}
       />
 
       <Dialog open={formDialog.isOpen} onClose={formDialog.close}>

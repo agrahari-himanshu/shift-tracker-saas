@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Typography } from '@mui/material';
-import { Dropdown, ToggleButtonGroup } from '@shift-tracker/ui';
+import { Dropdown, Loader, ToggleButtonGroup, useToast } from '@shift-tracker/ui';
 import { usePayrollPolicy } from '../../hooks/usePayrollPolicy';
 import { useRestaurantManagement } from '../../hooks/useRestaurantManagement';
 import { PayrollPolicyForm } from '../../components/PayrollPolicyForm';
@@ -28,7 +28,8 @@ export function PayrollPolicySettingsView({ companyId }: PayrollPolicySettingsVi
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const { restaurantList } = useRestaurantManagement();
-  const { policy, save } = usePayrollPolicy(scope, companyId, selectedRestaurantId);
+  const { policy, isLoading, save } = usePayrollPolicy(scope, companyId, selectedRestaurantId);
+  const toast = useToast();
 
   const handleScopeChange = (value: string) => {
     setScope(value as 'COMPANY' | 'RESTAURANT');
@@ -39,6 +40,8 @@ export function PayrollPolicySettingsView({ companyId }: PayrollPolicySettingsVi
     setIsSubmitting(true);
     try {
       await save(values);
+    } catch {
+      toast.show('Failed to save payroll policy', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -58,7 +61,8 @@ export function PayrollPolicySettingsView({ companyId }: PayrollPolicySettingsVi
           options={restaurantList.map((restaurant) => ({ value: restaurant.id, label: restaurant.name }))}
         />
       ) : null}
-      {canEdit ? (
+      {isLoading ? <Loader label="Loading payroll policy…" /> : null}
+      {!isLoading && canEdit ? (
         <PayrollPolicyForm
           key={`${scope}-${selectedRestaurantId ?? 'company'}`}
           initialValues={policy ?? undefined}

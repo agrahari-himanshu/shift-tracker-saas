@@ -25,7 +25,7 @@ export const AiGenerateDialog = memo(function AiGenerateDialog({
   onCancel,
 }: AiGenerateDialogProps) {
   const { control, handleSubmit, formState } = useFormValidationState<AiGenerateFormValues>(aiGenerateFormSchema, {
-    defaultValues: { weekStartDate: '', staffIds: [] },
+    values: { weekStartDate: '', staffIds: [] },
   });
 
   if (!open) return null;

@@ -33,6 +33,7 @@ export function usePayrollPolicy(scope: 'COMPANY' | 'RESTAURANT', companyId: str
 
   const save = useCallback(
     async (body: UpsertPayrollPolicyRequestDto) => {
+      if (scope === 'RESTAURANT' && !restaurantId) return;
       if (scope === 'COMPANY') {
         await payrollPolicyService.putCompanyPolicy(companyId, body);
       } else {

@@ -13,8 +13,9 @@ import { useRequireRole } from '../../hooks/useRequireRole';
  * (`team`, `restaurants`); adding a restaurant-scoped entry would need
  * `AdminShellView` to receive a `restaurantId` from the active route, which
  * is routing/shell plumbing outside this plan's scope. The page is reachable
- * via direct navigation from `StaffManagementPage`/`RestaurantManagementPage`;
- * a dedicated restaurant-scoped nav rail is flagged as a follow-up.
+ * via a "Schedule" row action on `RestaurantManagementView`'s table (see
+ * `RestaurantTable`'s `onSchedule` prop); a dedicated restaurant-scoped nav
+ * rail is flagged as a follow-up.
  */
 export function ScheduleManagementPage() {
   const { restaurantId } = useParams<{ restaurantId: string }>();

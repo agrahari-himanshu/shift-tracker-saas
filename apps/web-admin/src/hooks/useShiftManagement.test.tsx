@@ -123,11 +123,11 @@ describe('useShiftManagement', () => {
 
     // A burst of 3 events fired in quick succession, each well within the ~250ms debounce
     // window — should collapse into exactly one refetch, not three.
-    act(() => handlePublished({}));
+    act(() => handlePublished({ restaurantId: 'rest-1' }));
     await new Promise((resolve) => setTimeout(resolve, 80));
-    act(() => handlePublished({}));
+    act(() => handlePublished({ restaurantId: 'rest-1' }));
     await new Promise((resolve) => setTimeout(resolve, 80));
-    act(() => handlePublished({}));
+    act(() => handlePublished({ restaurantId: 'rest-1' }));
 
     // Still within the debounce window from the last event — no refetch yet.
     await new Promise((resolve) => setTimeout(resolve, 100));

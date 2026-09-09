@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
 import { RestaurantProvider } from '../../contexts/RestaurantContext';
@@ -40,9 +41,11 @@ const restaurantList = [
 const renderView = () =>
   render(
     <ThemeProvider theme={theme}>
-      <RestaurantProvider>
-        <RestaurantManagementView />
-      </RestaurantProvider>
+      <MemoryRouter>
+        <RestaurantProvider>
+          <RestaurantManagementView />
+        </RestaurantProvider>
+      </MemoryRouter>
     </ThemeProvider>,
   );
 

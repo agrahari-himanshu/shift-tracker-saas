@@ -12,6 +12,10 @@ interface ScheduleAiJobCompletedPayload {
   shiftCount: number;
 }
 
+interface ShiftPublishedPayload {
+  restaurantId: string;
+}
+
 /**
  * Composed hook (frontend TDD §4.2) — fetch-on-mount, manual shift CRUD, and
  * the AI-generate/review/publish flow, scoped to one `restaurantId`.
@@ -62,7 +66,10 @@ export function useShiftManagement(restaurantId: string) {
   }, [debouncedWsEventCount, refetch]);
 
   useEffect(() => {
-    const handlePublished = () => setWsEventCount((count) => count + 1);
+    const handlePublished = (payload: ShiftPublishedPayload) => {
+      if (payload.restaurantId !== restaurantId) return;
+      setWsEventCount((count) => count + 1);
+    };
     const handleJobCompleted = (payload: ScheduleAiJobCompletedPayload) => {
       if (payload.restaurantId !== restaurantId) return;
       setActiveJobId(payload.jobId);
@@ -70,7 +77,7 @@ export function useShiftManagement(restaurantId: string) {
       toast.show(`AI schedule draft ready — ${payload.shiftCount} shift(s) to review.`, 'info');
     };
 
-    wsClient.on<unknown>('shift.published', handlePublished);
+    wsClient.on<ShiftPublishedPayload>('shift.published', handlePublished);
     wsClient.on<ScheduleAiJobCompletedPayload>('schedule.ai_job.completed', handleJobCompleted);
 
     return () => {

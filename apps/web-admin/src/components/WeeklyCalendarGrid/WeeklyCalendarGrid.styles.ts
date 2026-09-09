@@ -3,7 +3,7 @@ import { Box, Stack } from '@mui/material';
 
 export const Grid = styled(Box)(({ theme }) => ({
   display: 'grid',
-  gridTemplateColumns: `160px repeat(7, 1fr)`,
+  gridTemplateColumns: `${theme.spacing(20)} repeat(7, 1fr)`,
   gap: theme.spacing(1),
 }));
 
