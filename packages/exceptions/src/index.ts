@@ -10,6 +10,7 @@ export {
   DeviceRevokedException,
   InvalidDeviceTokenException,
   AlreadyClockedInException,
+  AlreadyClockedOutException,
   NoOpenTimeLogException,
   BreakStateConflictException,
   InvalidPinException,

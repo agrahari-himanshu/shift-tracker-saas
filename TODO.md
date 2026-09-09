@@ -175,14 +175,14 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] **Bug fix (found during Phase 6 Reporting work, decided by product-owner 2026-09-09):** `correct()` never clears `autoClosedAt` when a correction supplies `clockOutAt`. Per TDD §8.4's revision note, `autoClosedAt` is a live "still needs correction" flag, not a permanent historical marker — `correct()` must null it out whenever `dto.clockOutAt !== undefined` (both the reopen-to-`null` branch and the recompute branch), but leave it set if only `breakStartAt`/`breakEndAt` were corrected. Blocks the Phase 6 `pendingCorrectionCount` dashboard counter from ever reaching zero for rows a manager has actually fixed.
   - [ ] Implement abandoned-shift alert scan (5-min BullMQ job; fires once per `TimeLog`)
   - [ ] Implement abandoned-shift safety-net auto-close (hourly BullMQ job; 16h cap)
-  - [ ] Implement weekly-hour-cap alert (at clock-out, if `weeklyHourCap` exceeded)
-  - [ ] Implement `WeeklyHourCapService.getWeekToDatePaidMinutes()`
+  - [x] Implement weekly-hour-cap alert (at clock-out, if `weeklyHourCap` exceeded) — TDD §8.5, `TimeLogsService.clockOut()` (2026-09-09)
+  - [x] Implement `WeeklyHourCapService.getWeekToDatePaidMinutes()` — `apps/api/src/timelogs/weekly-hour-cap.service.ts` (2026-09-09)
   - [ ] Update audit logging for `TimeLog` changes + abandoned alerts + auto-closes
   - [ ] Add `TimeLog` to audited-model list
   - [x] Build the `/realtime` `WebSocketGateway` itself (namespace, room auth, Redis adapter) — was a complete gap (no `@WebSocketGateway` existed anywhere) until 2026-09-09; see `apps/api/src/realtime/`
   - [x] Wire `timelog.updated` real-time event emission on clock-in/out/break-start/break-end (`RealtimeGateway`, TDD §10 — 2026-09-09)
   - [x] Wire `timelog.abandoned_alert` real-time event emission on the alert-scan job (`RealtimeGateway`, TDD §10 — 2026-09-09)
-  - [ ] Wire `timelog.weekly_cap_alert` real-time event emission — blocked on the two items above it (`WeeklyHourCapService` doesn't exist yet); not a real-time gap, a pre-existing §8.5 feature gap
+  - [x] Wire `timelog.weekly_cap_alert` real-time event emission — `WeeklyHourCapService` now exists; emitted from `TimeLogsService.clockOut()` in the same transaction as the payroll-adjustment write (TDD §10/§8.5 — 2026-09-09)
 
 - [ ] **Frontend Implementation (`web-admin`)**
   - [ ] Build `TimeLogRow` component (displays `paidMinutes`/`breakMinutes` + tooltip over `adjustmentPolicySnapshot`)

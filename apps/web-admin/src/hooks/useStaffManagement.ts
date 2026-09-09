@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import type { CreateStaffRequestDto, UpdateStaffRequestDto } from '@shift-tracker/types';
 import { useStaffContext } from '../contexts/StaffContext';
 import { staffService } from '../services/staffService';
+import { wsClient } from '../services/apiClient';
 
 /**
  * Composed hook (frontend TDD §4.2) — owns fetch-on-mount and the create/update/
@@ -19,6 +20,11 @@ import { staffService } from '../services/staffService';
  * refetch after their own mutation, so the list stays correct for
  * this-tab-initiated changes; only cross-tab/cross-device `staff.updated`
  * pushes are not yet reflected live.
+ *
+ * The `join_restaurant`/`leave_restaurant` room lifecycle below is wired up anyway even though
+ * this hook has no `staff.updated` subscriber yet — joining is what makes the room membership
+ * exist server-side the moment a `staff.updated` handler is eventually added here, and it's
+ * this hook's own `restaurantId` scope regardless of what it currently listens for.
  */
 export function useStaffManagement(restaurantId: string) {
   const { staffList, setStaffList, isLoading, setIsLoading } = useStaffContext();
@@ -36,6 +42,15 @@ export function useStaffManagement(restaurantId: string) {
   useEffect(() => {
     refetch();
   }, [refetch]);
+
+  useEffect(() => {
+    wsClient.joinRestaurant(restaurantId).catch((err) => {
+      console.warn(`Failed to join restaurant room "${restaurantId}" for staff updates.`, err);
+    });
+    return () => {
+      wsClient.leaveRestaurant(restaurantId);
+    };
+  }, [restaurantId]);
 
   const createStaff = useCallback(
     async (body: CreateStaffRequestDto) => {

@@ -119,6 +119,21 @@ export class NoOpenTimeLogException extends HttpException {
   }
 }
 
+/**
+ * TDD §8 — thrown when a clock-out's optimistic `clockOutAt IS NULL` re-check (guarding the
+ * `findFirst`-then-`update` race the same way `EnrollmentCodeAlreadyConsumedException` guards
+ * enrollment-code redemption) finds the open `TimeLog` was already closed by a concurrent
+ * request. 409, not a duplicate write/audit/emit for the same real clock-out event.
+ */
+export class AlreadyClockedOutException extends HttpException {
+  constructor() {
+    super(
+      { statusCode: HttpStatus.CONFLICT, errorCode: 'ALREADY_CLOCKED_OUT', message: 'This shift has already been clocked out.' },
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 /** TDD §8 — break-start called while a break is already open (breakStartAt set, breakEndAt null), or break-end called with no break open. */
 export class BreakStateConflictException extends HttpException {
   constructor(message: string) {

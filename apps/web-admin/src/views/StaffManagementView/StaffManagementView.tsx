@@ -3,9 +3,11 @@ import { Typography } from '@mui/material';
 import { Dialog, DialogTitle, DialogContent } from '@mui/material';
 import { Button, useDisclosure } from '@shift-tracker/ui';
 import { useStaffManagement } from '../../hooks/useStaffManagement';
+import { useTimeTracking } from '../../hooks/useTimeTracking';
 import { StaffTable } from '../../components/StaffTable';
 import { StaffForm } from '../../components/StaffForm';
 import type { StaffFormValues } from '../../components/StaffForm';
+import { AbandonedShiftBanner } from '../../components/AbandonedShiftBanner';
 import { Header, Root } from './StaffManagementView.styles';
 
 export interface StaffManagementViewProps {
@@ -17,9 +19,19 @@ export interface StaffManagementViewProps {
  * frontend TDD §5) + `useDisclosure()` for the form dialog + local UI state
  * (`editingStaffId`) that picks create vs. edit — no `Staff` domain state lives
  * here, only local UI state.
+ *
+ * Also composes `useTimeTracking(restaurantId)` — a genuine two-domain span
+ * (§5's documented exception) — purely to surface the abandoned-shift
+ * persistent banner (backend TDD §8.4) and the weekly-cap-alert toast here.
+ * This is an interim home: there is no dedicated `TimeLogsEditorView` yet
+ * (separate, still-unbuilt Phase 5 frontend task), and this is the closest
+ * existing restaurant-scoped, staff/time-adjacent View. Move this
+ * composition to `TimeLogsEditorView` once it exists rather than leaving it
+ * here by default.
  */
 export function StaffManagementView({ restaurantId }: StaffManagementViewProps) {
   const { staffList, isLoading, createStaff, updateStaff, deleteStaff } = useStaffManagement(restaurantId);
+  const { unresolvedAbandonedTimeLogs } = useTimeTracking(restaurantId);
   const formDialog = useDisclosure();
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -68,6 +80,8 @@ export function StaffManagementView({ restaurantId }: StaffManagementViewProps) 
 
   return (
     <Root>
+      <AbandonedShiftBanner count={unresolvedAbandonedTimeLogs.length} />
+
       <Header>
         <Typography variant="h6">Staff</Typography>
         <Button variant="contained" onClick={handleOpenCreate}>

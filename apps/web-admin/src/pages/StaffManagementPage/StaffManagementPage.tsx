@@ -1,6 +1,7 @@
 import { useParams } from 'react-router';
 import { AdminShellView } from '../../views/AdminShellView';
 import { StaffProvider } from '../../contexts/StaffContext';
+import { TimeLogProvider } from '../../contexts/TimeLogContext';
 import { StaffManagementView } from '../../views/StaffManagementView';
 import { useRequireRole } from '../../hooks/useRequireRole';
 
@@ -26,7 +27,9 @@ export function StaffManagementPage() {
   return (
     <AdminShellView>
       <StaffProvider>
-        <StaffManagementView restaurantId={restaurantId} />
+        <TimeLogProvider>
+          <StaffManagementView restaurantId={restaurantId} />
+        </TimeLogProvider>
       </StaffProvider>
     </AdminShellView>
   );

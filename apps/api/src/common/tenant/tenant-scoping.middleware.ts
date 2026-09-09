@@ -47,7 +47,11 @@ export function tenantScopingMiddleware(): Prisma.Middleware {
       );
     }
 
-    if (['findUnique', 'findFirst', 'findMany', 'count', 'updateMany', 'deleteMany'].includes(params.action)) {
+    if (
+      ['findUnique', 'findFirst', 'findMany', 'count', 'updateMany', 'deleteMany', 'aggregate', 'groupBy'].includes(
+        params.action,
+      )
+    ) {
       params.args = params.args ?? {};
       params.args.where = { ...params.args.where, companyId };
     }

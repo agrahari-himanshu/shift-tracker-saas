@@ -4,15 +4,23 @@ import * as bcrypt from 'bcrypt';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   AlreadyClockedInException,
+  AlreadyClockedOutException,
   BreakStateConflictException,
   InvalidPinException,
   NoOpenTimeLogException,
 } from '@shift-tracker/exceptions';
 import { CorrectTimeLogRequestDto } from '@shift-tracker/types';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { RestaurantsService } from '../restaurants/restaurants.service';
 import { computePaidMinutes } from './payroll-adjustment.calculator';
 import { PayrollPolicyResolver } from './payroll-policy-resolver';
-import { REALTIME_EVENTS, type TimeLogUpdatedPayload } from '../realtime/realtime.events';
+import { WeeklyHourCapService } from './weekly-hour-cap.service';
+import {
+  REALTIME_EVENTS,
+  type TimeLogUpdatedPayload,
+  type TimeLogWeeklyCapAlertPayload,
+} from '../realtime/realtime.events';
 
 /**
  * TimeLogsService — TDD §8 (Payroll Adjustment Engine), §9 (Device Trust), §15.
@@ -29,6 +37,9 @@ export class TimeLogsService {
     private readonly prisma: PrismaService,
     private readonly policyResolver: PayrollPolicyResolver,
     private readonly eventEmitter: EventEmitter2,
+    private readonly auditLogService: AuditLogService,
+    private readonly restaurantsService: RestaurantsService,
+    private readonly weeklyHourCapService: WeeklyHourCapService,
   ) {}
 
   /** TDD §10 — `timelog.updated` fires on every clock-in/out/break event. */
@@ -108,15 +119,27 @@ export class TimeLogsService {
    * policy verbatim into `adjustmentPolicySnapshot` (not a reference — the policy row is
    * mutable, the snapshot must survive later edits).
    *
-   * NOTE: TDD §8.5's weekly-hour-cap check/alert (`timelog.weekly_cap_alert`) is NOT wired
-   * here — there is no `WeeklyHourCapService` (or any weekly-cap computation at all) anywhere
-   * in this codebase yet to wire an emit onto; that's a pre-existing feature gap in §8.5 itself,
-   * not a real-time-gateway wiring gap, and building the whole weekly-cap computation is out of
-   * scope for "wire the already-designed real-time signal onto an existing write." Flagged in
-   * the final report as follow-up work for whoever implements §8.5, not a silent omission.
+   * TDD §8.5 — in the same transaction, checks whether this clock-out pushes the staff
+   * member's restaurant-local week-to-date paid minutes to/past `Staff.weeklyHourCap`. This is
+   * a visibility signal only (`timelog.weekly_cap_alert` + an `AuditLog` row) — it never alters
+   * `paidMinutes` or blocks the clock-out; the real computed value above is always what's
+   * written and paid, per this project's "one real value, never hidden" principle.
+   *
+   * Unlike `clockIn` (protected by the DB-level `uniq_one_open_timelog_per_staff` partial
+   * unique index), there is no unique index to fall back on here — the write is a plain
+   * `UPDATE ... WHERE id = :id`, not an `INSERT`. Two racing clock-out requests (kiosk
+   * double-tap, client retry) could otherwise both pass the `findFirst` above before either
+   * commits, both independently compute payroll, and both fire a duplicate
+   * `timelog.weekly_cap_alert` audit row/WS emit for the same real clock-out event. Guarded the
+   * same way `EnrollmentCodeAlreadyConsumedException` guards enrollment-code redemption
+   * (`devices.service.ts`): the update is an `updateMany` re-checking `clockOutAt IS NULL`, and
+   * zero rows affected means a concurrent request already won — this request gets a 409
+   * (`AlreadyClockedOutException`), not a duplicate write. This must run inside the same
+   * transaction as the audit-log write so a request that loses the race never writes an audit
+   * row for payroll data it didn't actually change.
    */
   async clockOut(staffId: string, restaurantId: string, companyId: string, pin: string) {
-    await this.verifyStaffAndPin(staffId, restaurantId, pin);
+    const staff = await this.verifyStaffAndPin(staffId, restaurantId, pin);
 
     const openTimeLog = await this.prisma.timeLog.findFirst({
       where: { staffId, restaurantId, clockOutAt: null },
@@ -135,18 +158,68 @@ export class TimeLogsService {
       policy,
     });
 
-    const updated = await this.prisma.timeLog.update({
-      where: { id: openTimeLog.id },
-      data: {
-        clockOutAt,
-        breakMinutes,
-        paidMinutes,
-        // Nullable `Json?` field — Prisma requires the explicit `Prisma.DbNull` sentinel to
-        // write a real SQL NULL (a bare `null` here is ambiguous/rejected at runtime).
-        adjustmentPolicySnapshot: policy ? (policy as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
-      },
+    let capBreached = false;
+    let weeklyHourCapHours: number | null = null;
+    if (staff.weeklyHourCap !== null) {
+      weeklyHourCapHours = staff.weeklyHourCap.toNumber();
+      const restaurant = await this.restaurantsService.getById(restaurantId);
+      const weekToDateMinutes = await this.weeklyHourCapService.getWeekToDatePaidMinutes(
+        staffId,
+        restaurant.timezone,
+        openTimeLog.id,
+      );
+      const weeklyHourCapMinutes = weeklyHourCapHours * 60;
+      capBreached = weekToDateMinutes + paidMinutes >= weeklyHourCapMinutes;
+    }
+
+    // TDD §13.3: the `TimeLog` write and its `AuditLog` row must commit or fail together. An
+    // interactive transaction (rather than the array-form `$transaction` used elsewhere, e.g.
+    // `AbandonedShiftProcessor`) is required here because whether the audit row should be
+    // written at all depends on the race-guarded update's own result, known only once it runs.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.timeLog.updateMany({
+        where: { id: openTimeLog.id, clockOutAt: null },
+        data: {
+          clockOutAt,
+          breakMinutes,
+          paidMinutes,
+          // Nullable `Json?` field — Prisma requires the explicit `Prisma.DbNull` sentinel to
+          // write a real SQL NULL (a bare `null` here is ambiguous/rejected at runtime).
+          adjustmentPolicySnapshot: policy ? (policy as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+        },
+      });
+      if (count === 0) {
+        // Lost the race: someone else's clock-out already committed for this TimeLog. Throwing
+        // here rolls back the transaction, so no audit row is written for a change this
+        // request didn't actually make.
+        throw new AlreadyClockedOutException();
+      }
+
+      if (capBreached) {
+        await tx.auditLog.create({
+          data: {
+            companyId,
+            restaurantId,
+            actorUserId: null,
+            action: 'timelog.weekly_cap_alert',
+            entityType: 'TimeLog',
+            entityId: openTimeLog.id,
+            metadata: { staffId, weeklyHourCap: weeklyHourCapHours, paidMinutes } as never,
+          },
+        });
+      }
+
+      return tx.timeLog.findUniqueOrThrow({ where: { id: openTimeLog.id } });
     });
+
     this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: updated.id });
+    if (capBreached) {
+      this.eventEmitter.emit(REALTIME_EVENTS.TIMELOG_WEEKLY_CAP_ALERT, {
+        restaurantId,
+        staffId,
+        timeLogId: updated.id,
+      } satisfies TimeLogWeeklyCapAlertPayload);
+    }
     return updated;
   }
 

@@ -9,6 +9,7 @@ import { TimeLogsController } from './timelogs.controller';
 import { TimeLogsService } from './timelogs.service';
 import { PayrollPolicyResolver } from './payroll-policy-resolver';
 import { AbandonedShiftProcessor } from './abandoned-shift.processor';
+import { WeeklyHourCapService } from './weekly-hour-cap.service';
 
 @Module({
   // AuthModule: JwtAuthGuard/TenantGuard/RolesGuard/AuthorizationService for the admin-facing
@@ -20,7 +21,7 @@ import { AbandonedShiftProcessor } from './abandoned-shift.processor';
   // `throttle:pin:<restaurantId>:<staffId>` counters (§12.3).
   imports: [AuthModule, RestaurantsModule, DevicesModule, CacheModule, ConfigModule],
   controllers: [TimeLogsController],
-  providers: [TimeLogsService, PayrollPolicyResolver, AbandonedShiftProcessor, RateLimiterService],
+  providers: [TimeLogsService, PayrollPolicyResolver, AbandonedShiftProcessor, WeeklyHourCapService, RateLimiterService],
   exports: [TimeLogsService, PayrollPolicyResolver],
 })
 export class TimelogsModule {}

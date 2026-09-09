@@ -65,6 +65,20 @@ export function useShiftManagement(restaurantId: string) {
     refetch();
   }, [debouncedWsEventCount, refetch]);
 
+  // Join this restaurant's real-time room so the broadcasts subscribed to below actually reach
+  // this socket — the gateway never delivers a `restaurant:<id>` room broadcast to a user-token
+  // socket that hasn't explicitly joined that room (`RealtimeGateway.onJoinRestaurant`). Leaves
+  // the room on unmount/restaurantId-change; reconnect-after-network-blip re-joins are handled
+  // inside `WsClient` itself, not here.
+  useEffect(() => {
+    wsClient.joinRestaurant(restaurantId).catch((err) => {
+      console.warn(`Failed to join restaurant room "${restaurantId}" for shift updates.`, err);
+    });
+    return () => {
+      wsClient.leaveRestaurant(restaurantId);
+    };
+  }, [restaurantId]);
+
   useEffect(() => {
     const handlePublished = (payload: ShiftPublishedPayload) => {
       if (payload.restaurantId !== restaurantId) return;
