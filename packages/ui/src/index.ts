@@ -53,6 +53,8 @@ export type { LoaderProps } from './components/Loader';
 export { Tooltip } from './components/Tooltip';
 export type { TooltipProps } from './components/Tooltip';
 
+export { ToastHost } from './components/ToastHost';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
@@ -77,3 +79,6 @@ export { useElapsedTime } from './hooks/useElapsedTime';
 export type { UseElapsedTimeReturn } from './hooks/useElapsedTime';
 
 export { useDebouncedValue } from './hooks/useDebouncedValue';
+
+export { useToast } from './hooks/useToast';
+export type { UseToastReturn, ToastVariant } from './hooks/useToast';
