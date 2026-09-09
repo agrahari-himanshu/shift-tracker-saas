@@ -46,6 +46,39 @@ enum RoundingDirection {
   DOWN
 }
 
+// BILLING_FDD §3/§4 (Phase B0). `PaymentProvider` intentionally includes RAZORPAY even though
+// only `StripeAdapter` is implemented in B0 — this is the value domain the column will hold
+// once B1 ships the Razorpay adapter, not a signal that Razorpay integration exists yet.
+enum PaymentProvider {
+  STRIPE
+  RAZORPAY
+}
+
+enum PlanKey {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+enum BillingInterval {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum InvoiceStatus {
+  PENDING
+  PAID
+  FAILED
+  VOID
+}
+
 model User {
   id              String    @id @default(uuid())
   email           String    @unique
@@ -55,13 +88,13 @@ model User {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  ownedCompanies     Company[]            @relation("CompanyOwner")
-  memberships        CompanyMembership[]
-  restaurantManagers RestaurantManager[]
-  auditLogs          AuditLog[]           @relation("AuditActor")
-  updatedFlags       CompanyFeatureFlag[] @relation("FlagUpdatedBy")
-  refreshTokens      RefreshToken[]
-  sentInvites        Invite[]             @relation("InviteSender")
+  ownedCompanies          Company[]                @relation("CompanyOwner")
+  memberships             CompanyMembership[]
+  restaurantManagers      RestaurantManager[]
+  auditLogs               AuditLog[]               @relation("AuditActor")
+  updatedFlags            CompanyFeatureFlag[]     @relation("FlagUpdatedBy")
+  refreshTokens           RefreshToken[]
+  sentInvites             Invite[]                 @relation("InviteSender")
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
 
@@ -109,59 +142,63 @@ model PasswordResetToken {
 }
 
 model Company {
-  id         String        @id @default(uuid())
-  name       String
-  slug       String        @unique
-  status     CompanyStatus @default(ACTIVE) // resolves gap flagged in review: suspend/reinstate had no backing field
-  planStatus PlanStatus    @default(NONE)
+  id          String        @id @default(uuid())
+  name        String
+  slug        String        @unique
+  status      CompanyStatus @default(ACTIVE) // resolves gap flagged in review: suspend/reinstate had no backing field
+  planStatus  PlanStatus    @default(NONE)
   ownerUserId String
-  owner      User          @relation("CompanyOwner", fields: [ownerUserId], references: [id])
-  isDeleted  Boolean       @default(false)
-  createdAt  DateTime      @default(now())
-  updatedAt  DateTime      @updatedAt
+  owner       User          @relation("CompanyOwner", fields: [ownerUserId], references: [id])
+  isDeleted   Boolean       @default(false)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
 
-  memberships       CompanyMembership[]
-  restaurants       Restaurant[]
-  featureFlags      CompanyFeatureFlag[]
-  payrollPolicies   PayrollAdjustmentPolicy[]
-  auditLogs         AuditLog[]
-  invites           Invite[]
+  memberships     CompanyMembership[]
+  restaurants     Restaurant[]
+  featureFlags    CompanyFeatureFlag[]
+  payrollPolicies PayrollAdjustmentPolicy[]
+  auditLogs       AuditLog[]
+  invites         Invite[]
+  subscriptions   Subscription[]
+  invoices        Invoice[]
+  paymentMethods  PaymentMethod[]
+  billingEvents   BillingEvent[]
 
   @@index([slug])
 }
 
 model CompanyMembership {
-  id        String                 @id @default(uuid())
+  id        String                @id @default(uuid())
   userId    String
   companyId String
   role      CompanyMembershipRole
-  user      User                   @relation(fields: [userId], references: [id])
-  company   Company                @relation(fields: [companyId], references: [id])
-  createdAt DateTime               @default(now())
+  user      User                  @relation(fields: [userId], references: [id])
+  company   Company               @relation(fields: [companyId], references: [id])
+  createdAt DateTime              @default(now())
 
   @@unique([userId, companyId])
   @@index([companyId])
 }
 
 model Restaurant {
-  id                String    @id @default(uuid())
-  companyId         String
-  company           Company   @relation(fields: [companyId], references: [id])
-  name              String
-  address           String
-  timezone          String // IANA tz, e.g. "America/New_York" — all shift/timelog math is done in this tz
-  deviceAuthRequired Boolean   @default(false)
-  isDeleted         Boolean   @default(false)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                 String   @id @default(uuid())
+  companyId          String
+  company            Company  @relation(fields: [companyId], references: [id])
+  name               String
+  address            String
+  timezone           String // IANA tz, e.g. "America/New_York" — all shift/timelog math is done in this tz
+  deviceAuthRequired Boolean  @default(false)
+  isDeleted          Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  managers         RestaurantManager[]
-  staff            Staff[]
-  shifts           Shift[]
-  timeLogs         TimeLog[]
-  devices          Device[]
-  enrollmentCodes  DeviceEnrollmentCode[]
-  payrollPolicies  PayrollAdjustmentPolicy[]
+  managers        RestaurantManager[]
+  staff           Staff[]
+  shifts          Shift[]
+  timeLogs        TimeLog[]
+  devices         Device[]
+  enrollmentCodes DeviceEnrollmentCode[]
+  payrollPolicies PayrollAdjustmentPolicy[]
 
   @@index([companyId])
 }
@@ -183,24 +220,24 @@ model RestaurantManager {
 }
 
 model Staff {
-  id                String    @id @default(uuid())
+  id                String     @id @default(uuid())
   restaurantId      String
   companyId         String // denormalized (FDD §4.3)
   restaurant        Restaurant @relation(fields: [restaurantId], references: [id])
   name              String
   pinHash           String
-  weeklyHourCap     Decimal?  @db.Decimal(6, 2)
-  employmentDetails Json?     // free-form — title, hourly rate display, etc.; not used in payroll math
-  isDeleted         Boolean   @default(false)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  weeklyHourCap     Decimal?   @db.Decimal(6, 2)
+  employmentDetails Json? // free-form — title, hourly rate display, etc.; not used in payroll math
+  isDeleted         Boolean    @default(false)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
 
   shifts   Shift[]
   timeLogs TimeLog[]
 
+  @@unique([restaurantId, pinHash]) // PIN uniqueness is per-restaurant, not global
   @@index([companyId])
   @@index([restaurantId])
-  @@unique([restaurantId, pinHash]) // PIN uniqueness is per-restaurant, not global
 }
 
 model Shift {
@@ -226,7 +263,7 @@ model Shift {
 }
 
 model TimeLog {
-  id                       String    @id @default(uuid())
+  id                       String     @id @default(uuid())
   restaurantId             String
   companyId                String
   staffId                  String
@@ -236,13 +273,13 @@ model TimeLog {
   clockOutAt               DateTime?
   breakStartAt             DateTime?
   breakEndAt               DateTime?
-  breakMinutes             Int?       // computed at clock-out, §8
-  paidMinutes              Int?       // computed at clock-out, §8
-  adjustmentPolicySnapshot Json?     // full PayrollAdjustmentPolicy fields as applied, §8
+  breakMinutes             Int? // computed at clock-out, §8
+  paidMinutes              Int? // computed at clock-out, §8
+  adjustmentPolicySnapshot Json? // full PayrollAdjustmentPolicy fields as applied, §8
   deviceId                 String?
   device                   Device?    @relation(fields: [deviceId], references: [id])
-  abandonedAlertSentAt     DateTime?  // set once the §8.4 alert fires, so it never re-fires for the same TimeLog
-  autoClosedAt             DateTime?  // set if §8.4's safety-net auto-close wrote clockOutAt, not the staff member
+  abandonedAlertSentAt     DateTime? // set once the §8.4 alert fires, so it never re-fires for the same TimeLog
+  autoClosedAt             DateTime? // set if §8.4's safety-net auto-close wrote clockOutAt, not the staff member
   isDeleted                Boolean    @default(false)
   createdAt                DateTime   @default(now())
   updatedAt                DateTime   @updatedAt
@@ -253,11 +290,11 @@ model TimeLog {
 }
 
 model Device {
-  id             String    @id @default(uuid())
+  id             String     @id @default(uuid())
   restaurantId   String
   companyId      String
   restaurant     Restaurant @relation(fields: [restaurantId], references: [id])
-  secretHash     String     // hash of the enrollment secret used to mint currentTokenId
+  secretHash     String // hash of the enrollment secret used to mint currentTokenId
   currentTokenId String     @unique // jti of the currently-valid device JWT; rotated on re-enrollment
   revokedAt      DateTime?
   lastSeenAt     DateTime?
@@ -272,54 +309,54 @@ model Device {
 }
 
 model DeviceEnrollmentCode {
-  id           String    @id @default(uuid())
+  id           String     @id @default(uuid())
   restaurantId String
   companyId    String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
-  code         String     // 6-digit; uniqueness while unconsumed is enforced by a hand-added
+  code         String // 6-digit; uniqueness while unconsumed is enforced by a hand-added
   // partial index (see migration note below), not a plain @@unique —
   // a consumed/expired code's value must remain reusable, or the
   // restaurant's codespace would exhaust permanently over the product's life
-  expiresAt  DateTime   // createdAt + 10 minutes
-  consumedAt DateTime?
-  createdAt  DateTime   @default(now())
+  expiresAt    DateTime // createdAt + 10 minutes
+  consumedAt   DateTime?
+  createdAt    DateTime   @default(now())
 
   @@index([companyId])
 }
 
 model Invite {
-  id             String    @id @default(uuid())
-  companyId      String
-  company        Company   @relation(fields: [companyId], references: [id])
-  restaurantId   String? // null for a CompanyMembership(OWNER) invite; set for a RestaurantManager invite (§6.4)
-  invitedEmail   String
-  tokenHash      String    @unique // raw token only ever exists in the emailed link, never stored (§6.4)
-  role           InviteRole // explicit OWNER | MANAGER — resolves review finding: the original field reused CompanyMembershipRole and relied on "restaurantId is set" as an implicit signal for MANAGER, which meant the field's own value could contradict what it actually granted
+  id              String     @id @default(uuid())
+  companyId       String
+  company         Company    @relation(fields: [companyId], references: [id])
+  restaurantId    String? // null for a CompanyMembership(OWNER) invite; set for a RestaurantManager invite (§6.4)
+  invitedEmail    String
+  tokenHash       String     @unique // raw token only ever exists in the emailed link, never stored (§6.4)
+  role            InviteRole // explicit OWNER | MANAGER — resolves review finding: the original field reused CompanyMembershipRole and relied on "restaurantId is set" as an implicit signal for MANAGER, which meant the field's own value could contradict what it actually granted
   invitedByUserId String
-  invitedBy      User      @relation("InviteSender", fields: [invitedByUserId], references: [id])
-  expiresAt      DateTime  // createdAt + 7 days
-  consumedAt     DateTime?
-  createdAt      DateTime  @default(now())
+  invitedBy       User       @relation("InviteSender", fields: [invitedByUserId], references: [id])
+  expiresAt       DateTime // createdAt + 7 days
+  consumedAt      DateTime?
+  createdAt       DateTime   @default(now())
 
   @@index([companyId])
   @@index([invitedEmail])
 }
 
 model AuditLog {
-  id           String    @id @default(uuid())
+  id           String   @id @default(uuid())
   companyId    String? // nullable for platform-level actions (FDD §4.2)
-  company      Company?  @relation(fields: [companyId], references: [id])
+  company      Company? @relation(fields: [companyId], references: [id])
   restaurantId String? // denormalized when the audited entity belongs to one restaurant (resolves Manager-visibility gap flagged in review, §5)
-  actorUserId  String?   // nullable: TDD §9's one unauthenticated write (`POST /devices/redeem`)
-                          // has no human actor at all — `null` here is the honest value ("no
-                          // actor", not a fabricated one), never a sentinel string like
-                          // "unknown", which would silently violate the `actorUserId` FK anyway.
-  actor        User?     @relation("AuditActor", fields: [actorUserId], references: [id])
-  action       String    // e.g. "restaurant.created", "feature_flag.updated"
+  actorUserId  String? // nullable: TDD §9's one unauthenticated write (`POST /devices/redeem`)
+  // has no human actor at all — `null` here is the honest value ("no
+  // actor", not a fabricated one), never a sentinel string like
+  // "unknown", which would silently violate the `actorUserId` FK anyway.
+  actor        User?    @relation("AuditActor", fields: [actorUserId], references: [id])
+  action       String // e.g. "restaurant.created", "feature_flag.updated"
   entityType   String
   entityId     String
   metadata     Json?
-  createdAt    DateTime  @default(now())
+  createdAt    DateTime @default(now())
 
   @@index([companyId, createdAt])
   @@index([entityType, entityId])
@@ -364,22 +401,138 @@ model EmailSuppression {
 }
 
 model PayrollAdjustmentPolicy {
-  id                             String            @id @default(uuid())
-  scope                          PolicyScope
-  companyId                      String
-  restaurantId                   String? // required if scope=RESTAURANT, null if scope=COMPANY
-  company                        Company           @relation(fields: [companyId], references: [id])
-  restaurant                     Restaurant?       @relation(fields: [restaurantId], references: [id])
-  roundingIncrementMinutes       Int               @default(0) // 0 = no rounding
-  roundingDirection              RoundingDirection @default(NEAREST)
-  gracePeriodMinutes             Int               @default(0)
-  autoDeductBreakMinutes         Int               @default(0)
+  id                              String            @id @default(uuid())
+  scope                           PolicyScope
+  companyId                       String
+  restaurantId                    String? // required if scope=RESTAURANT, null if scope=COMPANY
+  company                         Company           @relation(fields: [companyId], references: [id])
+  restaurant                      Restaurant?       @relation(fields: [restaurantId], references: [id])
+  roundingIncrementMinutes        Int               @default(0) // 0 = no rounding
+  roundingDirection               RoundingDirection @default(NEAREST)
+  gracePeriodMinutes              Int               @default(0)
+  autoDeductBreakMinutes          Int               @default(0)
   autoDeductBreakThresholdMinutes Int? // null = auto-deduct never triggers
-  createdAt                      DateTime          @default(now())
-  updatedAt                      DateTime          @updatedAt
+  createdAt                       DateTime          @default(now())
+  updatedAt                       DateTime          @updatedAt
+  // Note: partial unique indexes on (companyId) WHERE scope='COMPANY' and
+  // (restaurantId) WHERE scope='RESTAURANT' are added via hand-edited migration (see notes below)
 
   @@index([companyId])
   @@index([restaurantId])
-  // Note: partial unique indexes on (companyId) WHERE scope='COMPANY' and
-  // (restaurantId) WHERE scope='RESTAURANT' are added via hand-edited migration (see notes below)
+}
+
+// BILLING_FDD §3 — platform-defined catalog, not per-company. FREE is always a real,
+// non-deletable row (seeded), the fallback every lapsed/canceled company resolves to
+// (BILLING_FDD §8) — not a special-cased null state. Not tenant-owned: no companyId.
+model Plan {
+  id                    String          @id @default(uuid())
+  key                   PlanKey         @unique
+  name                  String
+  priceAmount           Decimal         @db.Decimal(10, 2)
+  currency              String
+  billingInterval       BillingInterval
+  trialDays             Int             @default(0) // 0 = none; paid tiers default 14 at seed time
+  maxRestaurants        Int? // null = unlimited
+  maxStaffPerRestaurant Int? // null = unlimited
+  featureKeys           String[] // references Feature.key (feature-flags module)
+  isActive              Boolean         @default(true)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  subscriptions Subscription[]
+
+  @@index([key])
+}
+
+// BILLING_FDD §4 — tenant-owned (companyId denormalized, same Prisma-middleware + RLS pattern
+// as every other tenant-scoped table). At most one Subscription per companyId with status in
+// {TRIALING, ACTIVE, PAST_DUE} — the partial unique index enforcing this is hand-edited SQL
+// (see migration note alongside PayrollAdjustmentPolicy/DeviceEnrollmentCode's, TDD §3);
+// Prisma's schema DSL cannot express a `WHERE` clause on a unique index.
+model Subscription {
+  id                     String             @id @default(uuid())
+  companyId              String
+  company                Company            @relation(fields: [companyId], references: [id])
+  planId                 String
+  plan                   Plan               @relation(fields: [planId], references: [id])
+  provider               PaymentProvider
+  providerCustomerId     String
+  providerSubscriptionId String
+  status                 SubscriptionStatus
+  currentPeriodStart     DateTime
+  currentPeriodEnd       DateTime
+  trialEndsAt            DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  invoices Invoice[]
+  // Partial unique index "one active subscription per company" is hand-edited SQL — see
+  // migration note below this model.
+
+  @@index([companyId])
+  @@index([planId])
+}
+
+// BILLING_FDD §4 — tenant-owned; companyId denormalized onto the row (not just reachable via
+// subscriptionId) so it participates in the same tenant-scoping middleware/RLS pattern as
+// every other tenant table without a join.
+model Invoice {
+  id                String          @id @default(uuid())
+  subscriptionId    String
+  subscription      Subscription    @relation(fields: [subscriptionId], references: [id])
+  companyId         String
+  company           Company         @relation(fields: [companyId], references: [id])
+  provider          PaymentProvider
+  providerInvoiceId String
+  amount            Decimal         @db.Decimal(10, 2)
+  currency          String
+  status            InvoiceStatus
+  issuedAt          DateTime
+  paidAt            DateTime?
+  createdAt         DateTime        @default(now())
+
+  @@unique([provider, providerInvoiceId])
+  @@index([companyId])
+  @@index([subscriptionId])
+}
+
+// BILLING_FDD §4 — display reference only; raw card data never touches our infrastructure
+// (hosted checkout, §9/§10). Tenant-owned by companyId.
+model PaymentMethod {
+  id                      String          @id @default(uuid())
+  companyId               String
+  company                 Company         @relation(fields: [companyId], references: [id])
+  provider                PaymentProvider
+  providerPaymentMethodId String
+  brand                   String
+  last4                   String
+  isDefault               Boolean         @default(false)
+  createdAt               DateTime        @default(now())
+
+  @@unique([provider, providerPaymentMethodId])
+  @@index([companyId])
+}
+
+// BILLING_FDD §4/§6 — the idempotency guard against webhook retries (unique on
+// (provider, providerEventId)), not a convenience log. `companyId` is nullable until the
+// queued job resolves which company the event belongs to (BILLING_FDD §6 step 3), and this
+// row is written from a webhook route with no authenticated tenant context at all — it is
+// deliberately NOT added to the Prisma tenant-scoping middleware's TENANT_SCOPED_MODELS set,
+// mirroring the existing `AuditLog` precedent (nullable companyId, platform/system-triggered
+// writes, TDD §4.1) rather than the fail-closed-on-missing-companyId rule that applies to
+// every genuinely tenant-owned model above.
+model BillingEvent {
+  id              String          @id @default(uuid())
+  provider        PaymentProvider
+  providerEventId String
+  type            String // raw provider event type string, e.g. "customer.subscription.updated"
+  payloadRaw      Json
+  receivedAt      DateTime        @default(now())
+  processedAt     DateTime?
+  companyId       String?
+  company         Company?        @relation(fields: [companyId], references: [id])
+
+  @@unique([provider, providerEventId])
+  @@index([companyId])
 }

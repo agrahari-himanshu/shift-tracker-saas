@@ -1,7 +1,7 @@
 # Shift Tracker SaaS — Comprehensive Task Roadmap
 
-Last updated: 2026-09-08  
-Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Planned
+Last updated: 2026-09-09  
+Status: Phases 1–7 Substantially Complete ✅ (backend + frontend implementation for Restaurants/Staff, Devices, Shifts/AI Scheduling, TimeLogs/Payroll, Reporting, Platform Admin, and web-kiosk all exist and work; remaining gaps are mostly automated-test coverage and a handful of named items below) | Billing Phase B0 Complete ✅ (`Plan`/`Subscription`/`Invoice`/`PaymentMethod`/`BillingEvent` schema incl. hand-edited partial unique index + RLS policies, `PaymentProviderAdapter` interface, `StripeAdapter`, `BillingService`, `BillingPlanContextResolver` all implemented and unit-tested; NOT yet wired into `AppModule`/`FeatureFlagsModule`'s `PLAN_CONTEXT_RESOLVER` — see Phase B0 checklist below for what's still open), B1–B4 remaining | AWS Infrastructure Setup Planned
 
 ---
 
@@ -22,7 +22,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 
 ### Critical Path
 
-- [ ] **Implement non-superuser Postgres app role (BLOCKING Phase 2)**
+- [x] **Implement non-superuser Postgres app role (BLOCKING Phase 2)** — done: `docker/init-app-role.sh` creates the `shift_tracker_app` role (`LOGIN`, `NOINHERIT`, no `BYPASSRLS`) with explicit table/sequence grants, wired into `docker-compose.yml`'s Postgres init scripts; `apps/api/test/tenant-isolation.e2e-spec.ts` ("Verify app database role is non-superuser (TDD §4.2)") asserts `current_user = 'shift_tracker_app'` and `usebypassrls = false` (2026-09-09 verification)
   - Create non-superuser app role with explicit `SELECT/INSERT/UPDATE/DELETE` permissions
   - Update `docker-compose.yml` to use new role
   - Secure role password via `.env.local` (dev) or AWS Secrets Manager (production)
@@ -43,28 +43,32 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 ### Tasks
 
 - [ ] **Backend Implementation**
-  - [ ] Implement `RestaurantService` + controllers (`GET/POST /restaurants`, `GET/PATCH/DELETE /restaurants/:id`)
-  - [ ] Implement `StaffService` + controllers (`GET/POST /staff`, `GET/PATCH/DELETE /staff/:id`)
-  - [ ] Implement `RestaurantManagerService` (manager assignment/revocation)
-  - [ ] Add `Staff.weeklyHourCap` validation and display logic
-  - [ ] Update audit logging to capture Restaurant/Staff/RestaurantManager changes
-  - [ ] Wire `@RequiresFeature()` for device-auth-dependent endpoints if applicable
+  - [x] Implement `RestaurantService` + controllers (`GET/POST /restaurants`, `GET/PATCH/DELETE /restaurants/:id`) — `apps/api/src/restaurants/restaurants.service.ts` + `restaurants.controller.ts` (2026-09-09 verification)
+  - [x] Implement `StaffService` + controllers (`GET/POST /staff`, `GET/PATCH/DELETE /staff/:id`) — `apps/api/src/staff/staff.service.ts` + `staff.controller.ts` (2026-09-09 verification)
+  - [x] Implement `RestaurantManagerService` (manager assignment/revocation) — `apps/api/src/restaurants/restaurant-manager.service.ts`; assignment happens via the `POST /companies/:id/invites` (role `MANAGER`, `restaurantId`) + accept flow rather than a dedicated endpoint, revocation via `DELETE /restaurants/:restaurantId/managers/:userId` — both covered by `restaurant-manager-assignment.e2e-spec.ts` (2026-09-09 verification)
+  - [x] Add `Staff.weeklyHourCap` validation and display logic — `@IsNumber()/@Min(0)` on `CreateStaffRequestDto.weeklyHourCap` (`packages/types/src/staff/create-staff-request.dto.ts`), displayed in `StaffForm`/`StaffCard`/`StaffTable` (2026-09-09 verification)
+  - [x] Update audit logging to capture Restaurant/Staff/RestaurantManager changes — `AuditMetadata.entityType` includes `'Restaurant' | 'Staff' | 'RestaurantManager'`; `restaurants.controller.ts` has `@Audit(...)` on create/update/delete/manager-revoke (2026-09-09 verification)
+  - [ ] Wire `@RequiresFeature()` for device-auth-dependent endpoints if applicable — N/A: no Phase 2 Restaurant/Staff endpoint is device-auth-dependent; `DEVICE_AUTH_TOKENS` gating applies only to the Phase 3 `devices` endpoints, already wired there
   - [x] Wire `staff.updated` real-time event emission on Staff create/update/delete (`RealtimeGateway`, TDD §10 — 2026-09-09)
 
 - [ ] **Frontend Implementation**
-  - [ ] Build `StaffCard`, `StaffTable` components (`web-admin`-specific)
-  - [ ] Build `StaffManagementView` (pure components + `useStaffManagement` hook)
-  - [ ] Build `StaffManagementPage` (route: `/restaurants/:restaurantId/staff`)
-  - [ ] Implement `useStaffManagement` composed hook (fetch, WS subscription to `staff.updated`, optimistic updates)
-  - [ ] Add staff list to `web-admin` app shell navigation
-  - [ ] Display `weeklyHourCap` field in staff form
+  - [x] Build `StaffCard`, `StaffTable` components (`web-admin`-specific) — `apps/web-admin/src/components/StaffCard`, `components/StaffTable` (2026-09-09 verification)
+  - [x] Build `StaffManagementView` (pure components + `useStaffManagement` hook) — `apps/web-admin/src/views/StaffManagementView` (2026-09-09 verification)
+  - [x] Build `StaffManagementPage` (route: `/restaurants/:restaurantId/staff`) — `apps/web-admin/src/pages/StaffManagementPage`, routed in `App.tsx` (2026-09-09 verification)
+  - [ ] Implement `useStaffManagement` composed hook (fetch, WS subscription to `staff.updated`, optimistic updates) — fetch-on-mount and join/leave-restaurant room lifecycle exist (`apps/web-admin/src/hooks/useStaffManagement.ts`), but the hook's own doc comment states it does NOT yet subscribe to `staff.updated` (blocked on a `useDebouncedValue` hook that doesn't exist in `packages/ui` yet) and mutations refetch rather than apply optimistic updates — still open
+  - [x] Add staff list to `web-admin` app shell navigation — reachable via the "Staff" row action on `RestaurantTable` → `/restaurants/:restaurantId/staff` (not a top-level nav item, since Staff is restaurant-scoped) (2026-09-09 verification)
+  - [x] Display `weeklyHourCap` field in staff form — `apps/web-admin/src/components/StaffForm` (2026-09-09 verification)
 
 - [ ] **Testing**
-  - [ ] Restaurant CRUD e2e tests
-  - [ ] Staff CRUD e2e tests with PIN hashing verification
-  - [ ] RestaurantManager assignment e2e tests
-  - [x] Staff list real-time updates via WebSocket (`staff.updated` event) — `RealtimeGateway` built and manually verified (JWT-authenticated connect + broadcast) 2026-09-09; no automated `*.e2e-spec.ts` yet, still open for `qa`
-  - [ ] Cross-restaurant staff isolation (tenant scoping)
+  - [x] Restaurant CRUD e2e tests — `apps/api/test/restaurant-crud.e2e-spec.ts` (2026-09-09 verification)
+  - [x] Staff CRUD e2e tests with PIN hashing verification — `apps/api/test/staff-crud.e2e-spec.ts` (bcrypt hash differs from plaintext, re-hash on update, never exposes `pinHash`) (2026-09-09 verification)
+  - [x] RestaurantManager assignment e2e tests — `apps/api/test/restaurant-manager-assignment.e2e-spec.ts` (2026-09-09 verification)
+  - [x] Staff list real-time updates via WebSocket (`staff.updated` event) — `RealtimeGateway` built and manually verified (JWT-authenticated connect + broadcast) 2026-09-09; now also covered by an automated spec: `apps/api/test/staff-list-websocket.e2e-spec.ts` (room scoping, multi-subscriber, payload shape)
+  - [x] Cross-restaurant staff isolation (tenant scoping) — `apps/api/test/cross-restaurant-isolation.e2e-spec.ts` (2026-09-09 verification)
+
+### Known Gap (found during 2026-09-09 TODO verification pass)
+
+- [ ] **`GET /restaurants` has no `MANAGER`-scoping filter** — `RestaurantsController.listRestaurants()` (`apps/api/src/restaurants/restaurants.controller.ts`) calls `RestaurantsService.list()` with no per-user filtering, so a `MANAGER` user's restaurant list can include restaurants they don't manage; row actions (Staff/Schedule/Payroll report) can therefore appear for unmanaged restaurants in `web-admin`. This is a UX-affordance issue, not a security bug — backend REST access to any individual resource remains fail-closed (404, not 403) via each endpoint's own `assertManagerAccessToRestaurant`/ownership check, so a `MANAGER` cannot actually read/write an unmanaged restaurant's data even if its row is visible in the list.
 
 ---
 
@@ -79,31 +83,31 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 ### Tasks
 
 - [ ] **Backend Implementation**
-  - [ ] Implement `DeviceService` (enrollment-code generation, device creation, token minting)
-  - [ ] Implement `POST /devices/enrollment-codes` (10-min single-use code generation)
-  - [ ] Implement `POST /devices/redeem` (unauthenticated; creates Device + mints JWT)
-  - [ ] Implement `POST /devices/:id/revoke` (sets `revokedAt`)
-  - [ ] Implement device-token verification guard for kiosk punch endpoints
-  - [ ] Implement `@RequiresFeature('DEVICE_AUTH_TOKENS')` gate
-  - [ ] Update audit logging for device creation/revocation
+  - [x] Implement `DeviceService` (enrollment-code generation, device creation, token minting) — `apps/api/src/devices/devices.service.ts` (2026-09-09 verification)
+  - [x] Implement `POST /devices/enrollment-codes` (10-min single-use code generation) — `devices.controller.ts` (2026-09-09 verification)
+  - [x] Implement `POST /devices/redeem` (unauthenticated; creates Device + mints JWT) — `devices.controller.ts` (2026-09-09 verification)
+  - [x] Implement `POST /devices/:id/revoke` (sets `revokedAt`) — `devices.controller.ts` (2026-09-09 verification)
+  - [x] Implement device-token verification guard for kiosk punch endpoints — `DeviceAuthGuard` (`apps/api/src/devices/guards/device-auth.guard.ts`), used on all `timelogs.controller.ts` punch routes (2026-09-09 verification)
+  - [x] Implement `@RequiresFeature('DEVICE_AUTH_TOKENS')` gate — `devices.controller.ts` line ~91 (2026-09-09 verification)
+  - [x] Update audit logging for device creation/revocation — `@Audit({ action: 'device.created', ... })` / `@Audit({ action: 'device.revoked', ... })` in `devices.controller.ts` (2026-09-09 verification)
   - [x] Wire `device.revoked` real-time event emission on `POST /devices/:id/revoke` (`RealtimeGateway`, TDD §10 — 2026-09-09)
 
 - [ ] **Frontend Implementation (`web-admin`)**
-  - [ ] Build `EnrollmentCodeDisplay` component (large-digit code + live countdown)
-  - [ ] Build `DeviceCard` component (enrollment/last-seen/revoke action)
-  - [ ] Build `DeviceManagementView` (pure components + `useDeviceManagement` hook)
-  - [ ] Implement `useDeviceManagement` hook (enrollment, redemption polling, revoke)
-  - [ ] Add device manager to admin app
+  - [x] Build `EnrollmentCodeDisplay` component (large-digit code + live countdown) — `apps/web-admin/src/components/EnrollmentCodeDisplay` (2026-09-09 verification)
+  - [x] Build `DeviceCard` component (enrollment/last-seen/revoke action) — `apps/web-admin/src/components/DeviceCard` (2026-09-09 verification)
+  - [x] Build `DeviceManagementView` (pure components + `useDeviceManagement` hook) — `apps/web-admin/src/views/DeviceManagementView` (2026-09-09 verification)
+  - [x] Implement `useDeviceManagement` hook (enrollment, redemption polling, revoke) — `apps/web-admin/src/hooks/useDeviceManagement.ts` (2026-09-09 verification)
+  - [ ] Add device manager to admin app — `DeviceManagementPage` and its `/restaurants/:restaurantId/devices` route exist (`App.tsx`) and are unit-tested, but there is no navigation entry point to it: `RestaurantTable`'s row actions only expose Staff/Schedule/Payroll report/Edit/Delete, no "Devices" action — still open
 
 - [ ] **Frontend Implementation (`web-kiosk`)**
-  - [ ] Add device enrollment/redemption flow to kiosk startup
+  - [x] Add device enrollment/redemption flow to kiosk startup — `apps/web-kiosk/src/views/EnrollmentView`, `components/EnrollmentCodeForm` (2026-09-09 verification)
 
 - [ ] **Testing**
-  - [ ] `device-trust.e2e-spec.ts`: concurrent redemption resolves exactly one 201 and one 409
-  - [ ] Revoked device token rejection on next punch
-  - [ ] Device token signature verification
-  - [ ] Enrollment code expiry
-  - [ ] Feature-flag gate (`DEVICE_AUTH_TOKENS`)
+  - [x] `device-trust.e2e-spec.ts`: concurrent redemption resolves exactly one 201 and one 409 — see `'resolves exactly one 201 and one 409 for two concurrent redemptions of the same code'` (2026-09-09 verification)
+  - [x] Revoked device token rejection on next punch — see `'rejects a revoked device token on the very next request (no propagation delay)'` (2026-09-09 verification)
+  - [x] Device token signature verification — see `'rejects an invalid/garbage device token (401), never trusting signature validity alone'` (2026-09-09 verification)
+  - [x] Enrollment code expiry — see `'rejects redemption of an expired code (400)'` (2026-09-09 verification)
+  - [x] Feature-flag gate (`DEVICE_AUTH_TOKENS`) — see `'is unreachable (403) for a company without DEVICE_AUTH_TOKENS enabled'` (2026-09-09 verification)
 
 ---
 
@@ -119,37 +123,37 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 ### Tasks
 
 - [ ] **Backend Implementation**
-  - [ ] Implement `ShiftService` + controllers (`GET/POST /shifts`, `GET/PATCH/DELETE /shifts/:id`)
-  - [ ] Implement `SchedulesAiService` (Gemini integration, BullMQ job enqueueing)
-  - [ ] Implement `POST /restaurants/:id/schedules/ai-generate` (returns `jobId`)
-  - [ ] Implement `POST /restaurants/:id/schedules/ai-generate/:jobId/publish` (converts draft to published)
-  - [ ] Implement AI job processor (calls Gemini, parses response, creates draft `Shift` rows)
-  - [ ] Implement draft-batch cleanup BullMQ job (soft-delete unpublished AI shifts >7 days old)
-  - [ ] Implement rate limiting: `throttle:ai-generate:<companyId>` (24h window)
-  - [ ] Implement `@RequiresFeature('AI_SCHEDULING')` gate
-  - [ ] Update audit logging for shift creation/updates
+  - [x] Implement `ShiftService` + controllers (`GET/POST /shifts`, `GET/PATCH/DELETE /shifts/:id`) — `apps/api/src/shifts/shifts.service.ts` + `shifts.controller.ts` (2026-09-09 verification)
+  - [x] Implement `SchedulesAiService` (Gemini integration, BullMQ job enqueueing) — `apps/api/src/schedules-ai/schedules-ai.service.ts` (2026-09-09 verification)
+  - [x] Implement `POST /restaurants/:id/schedules/ai-generate` (returns `jobId`) — `schedules-ai.controller.ts` (2026-09-09 verification)
+  - [x] Implement `POST /restaurants/:id/schedules/ai-generate/:jobId/publish` (converts draft to published) — `schedules-ai.controller.ts` (2026-09-09 verification)
+  - [x] Implement AI job processor (calls Gemini, parses response, creates draft `Shift` rows) — `apps/api/src/schedules-ai/ai-schedule.processor.ts` (2026-09-09 verification)
+  - [x] Implement draft-batch cleanup BullMQ job (soft-delete unpublished AI shifts >7 days old) — dispatched as `AI_DRAFT_CLEANUP_JOB_NAME` on the shared `timelog-housekeeping` queue, run by `apps/api/src/timelogs/abandoned-shift.processor.ts` (`AI_DRAFT_BATCH_MAX_AGE_MS = 7 days`, `AI_DRAFT_CLEANUP_INTERVAL_MS = 24h`) — see `abandoned-shift.queue.ts`'s doc comment for the 2026-09-08 product-owner decision to keep this off a separate `schedules-ai` queue (2026-09-09 verification)
+  - [x] Implement rate limiting: `throttle:ai-generate:<companyId>` (24h window) — `schedules-ai.controller.ts`/`schedules-ai.module.ts` (2026-09-09 verification)
+  - [x] Implement `@RequiresFeature('AI_SCHEDULING')` gate — `schedules-ai.controller.ts` (2026-09-09 verification)
+  - [x] Update audit logging for shift creation/updates — `Shift` is in `AuditMetadata.entityType`; `shifts.controller.ts` has `@Audit(...)` (2026-09-09 verification)
   - [x] Wire `shift.published` real-time event emission on manual Shift create/update and AI batch publish (`RealtimeGateway`, TDD §10 — 2026-09-09)
   - [x] Wire `schedule.ai_job.completed` real-time event emission on every AI job processor **success** path (`RealtimeGateway`, TDD §10 — 2026-09-09)
-  - [ ] Wire `schedule.ai_job.failed` real-time event emission when BullMQ exhausts all 3 retry attempts on the AI job processor (`ai-schedule.processor.ts` `runGenerate`) — product-owner decision 2026-09-09 (TDD §10/§11): reviewer flagged that permanent Gemini-call failure never fires any WS event today, leaving the admin "generating…" UI hanging with no terminal signal; decided this is a distinct new event, not a status field on `schedule.ai_job.completed`. Handed to backend-engineer.
+  - [ ] Wire `schedule.ai_job.failed` real-time event emission when BullMQ exhausts all 3 retry attempts on the AI job processor (`ai-schedule.processor.ts` `runGenerate`) — product-owner decision 2026-09-09 (TDD §10/§11): reviewer flagged that permanent Gemini-call failure never fires any WS event today, leaving the admin "generating…" UI hanging with no terminal signal; decided this is a distinct new event, not a status field on `schedule.ai_job.completed`. Handed to backend-engineer. Still open as of 2026-09-09 verification (no `ai_job.failed`/`ai_job_failed` reference anywhere in `apps/api/src`).
 
 - [ ] **Frontend Implementation (`web-admin`)**
-  - [ ] Build `ShiftBlock`, `WeeklyCalendarGrid` components
-  - [ ] Build `ShiftManagementView` (pure components + `useShiftManagement` hook)
-  - [ ] Implement `useShiftManagement` hook (manual CRUD, AI batch review/publish, WS subscription to `shift.published` + `schedule.ai_job.completed`)
-  - [ ] Add a `schedule.ai_job.failed` WS handler alongside the existing `schedule.ai_job.completed` one in `useShiftManagement` — clear the "generating…" state and show an error toast (TDD §10, product-owner decision 2026-09-09). Handed to frontend-engineer once backend-engineer emits the event.
-  - [ ] Add shift manager to admin app
-  - [ ] Display draft batches (with "ready to publish" state)
-  - [ ] Show `Staff.weeklyHourCap` as advisory constraint during manual scheduling
+  - [x] Build `ShiftBlock`, `WeeklyCalendarGrid` components — `apps/web-admin/src/components/ShiftBlock`, `components/WeeklyCalendarGrid` (2026-09-09 verification)
+  - [x] Build `ShiftManagementView` (pure components + `useShiftManagement` hook) — implemented as `apps/web-admin/src/views/ScheduleManagementView` (same feature, different name) + `hooks/useShiftManagement.ts` (2026-09-09 verification)
+  - [x] Implement `useShiftManagement` hook (manual CRUD, AI batch review/publish, WS subscription to `shift.published` + `schedule.ai_job.completed`) — `apps/web-admin/src/hooks/useShiftManagement.ts` (2026-09-09 verification)
+  - [ ] Add a `schedule.ai_job.failed` WS handler alongside the existing `schedule.ai_job.completed` one in `useShiftManagement` — clear the "generating…" state and show an error toast (TDD §10, product-owner decision 2026-09-09). Handed to frontend-engineer once backend-engineer emits the event. Still open as of 2026-09-09 verification.
+  - [x] Add shift manager to admin app — reachable via the "Schedule" row action on `RestaurantTable` → `/restaurants/:restaurantId/schedule` (`ScheduleManagementPage`) (2026-09-09 verification)
+  - [x] Display draft batches (with "ready to publish" state) — `apps/web-admin/src/components/AiDraftReviewBanner`, wired into `ScheduleManagementView` (2026-09-09 verification)
+  - [ ] Show `Staff.weeklyHourCap` as advisory constraint during manual scheduling — not found in `ScheduleManagementView`/`ShiftFormDialog`; `weeklyHourCap` is only surfaced in Staff management, not the scheduling flow — still open
 
 - [ ] **Testing**
-  - [ ] Manual shift CRUD e2e tests
-  - [ ] AI schedule generation e2e tests (mock Gemini response)
-  - [ ] Draft batch publish workflow
-  - [ ] Rate-limiting enforcement: `throttle:ai-generate` threshold reached
-  - [ ] Draft-batch cleanup job (7-day old unpublished shifts soft-deleted, published ones retained)
-  - [ ] Feature-flag gate (`AI_SCHEDULING`)
-  - [x] WebSocket events: `shift.published`, `schedule.ai_job.completed` — `RealtimeGateway` built and manually verified (JWT-authenticated connect + broadcast) 2026-09-09; no automated `*.e2e-spec.ts` yet, still open for `qa`
-  - [ ] Open question resolution: Gemini-response parsing robustness
+  - [x] Manual shift CRUD e2e tests — `apps/api/test/shifts.e2e-spec.ts` (2026-09-09 verification)
+  - [x] AI schedule generation e2e tests (mock Gemini response) — `apps/api/test/schedules-ai.e2e-spec.ts` (2026-09-09 verification)
+  - [x] Draft batch publish workflow — `schedules-ai.e2e-spec.ts` ("generates a draft batch ... then a manager publishes it") (2026-09-09 verification)
+  - [x] Rate-limiting enforcement: `throttle:ai-generate` threshold reached — `apps/api/test/ai-schedule-abuse.e2e-spec.ts` ("rejects a request once the flat 10/24h safety-net limit is exceeded") (2026-09-09 verification)
+  - [x] Draft-batch cleanup job (7-day old unpublished shifts soft-deleted, published ones retained) — `ai-schedule-abuse.e2e-spec.ts` ("soft-deletes an unpublished draft batch older than 7 days and leaves a published one untouched") (2026-09-09 verification)
+  - [x] Feature-flag gate (`AI_SCHEDULING`) — `ai-schedule-abuse.e2e-spec.ts` / `schedules-ai.e2e-spec.ts` ("403s ai-generate for a company without AI_SCHEDULING enabled") (2026-09-09 verification)
+  - [ ] WebSocket events: `shift.published`, `schedule.ai_job.completed` — `RealtimeGateway` built and manually verified (JWT-authenticated connect + broadcast) 2026-09-09; no automated `*.e2e-spec.ts` covering these two specific events yet (only `staff.updated` has one, in `staff-list-websocket.e2e-spec.ts`) — still open for `qa`
+  - [x] Open question resolution: Gemini-response parsing robustness — `apps/api/src/schedules-ai/gemini-http-schedule.client.spec.ts` covers malformed/non-JSON model output (throws rather than partial guess), a hallucinated `staffId` reference (dropped, not trusted), and non-OK Gemini API status (throws so BullMQ retries) (2026-09-09 verification)
 
 ---
 
@@ -166,54 +170,54 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 ### Tasks
 
 - [ ] **Backend Implementation**
-  - [ ] Implement clock-in/out/break endpoints (device-token authenticated)
-  - [ ] Implement `TimeLogService.clockOut()` with payroll adjustment computation
-  - [ ] Implement `computePaidMinutes()` algorithm (grace-period bias, rounding, auto-deduct)
-  - [ ] Implement policy resolution (Restaurant → Company → null)
-  - [ ] Implement `PayrollAdjustmentPolicyService` (company/restaurant-level CRUD)
-  - [ ] Implement `PATCH /timelogs/:id/correct` (manual correction with audit capture)
-  - [ ] **Bug fix (found during Phase 6 Reporting work, decided by product-owner 2026-09-09):** `correct()` never clears `autoClosedAt` when a correction supplies `clockOutAt`. Per TDD §8.4's revision note, `autoClosedAt` is a live "still needs correction" flag, not a permanent historical marker — `correct()` must null it out whenever `dto.clockOutAt !== undefined` (both the reopen-to-`null` branch and the recompute branch), but leave it set if only `breakStartAt`/`breakEndAt` were corrected. Blocks the Phase 6 `pendingCorrectionCount` dashboard counter from ever reaching zero for rows a manager has actually fixed.
-  - [ ] Implement abandoned-shift alert scan (5-min BullMQ job; fires once per `TimeLog`)
-  - [ ] Implement abandoned-shift safety-net auto-close (hourly BullMQ job; 16h cap)
+  - [x] Implement clock-in/out/break endpoints (device-token authenticated) — `apps/api/src/timelogs/timelogs.controller.ts`, all guarded by `DeviceAuthGuard` (2026-09-09 verification)
+  - [x] Implement `TimeLogService.clockOut()` with payroll adjustment computation — `apps/api/src/timelogs/timelogs.service.ts` (2026-09-09 verification)
+  - [x] Implement `computePaidMinutes()` algorithm (grace-period bias, rounding, auto-deduct) — `apps/api/src/timelogs/payroll-adjustment.calculator.ts` (2026-09-09 verification)
+  - [x] Implement policy resolution (Restaurant → Company → null) — `apps/api/src/timelogs/payroll-policy-resolver.ts` (2026-09-09 verification)
+  - [x] Implement `PayrollAdjustmentPolicyService` (company/restaurant-level CRUD) — `apps/api/src/payroll-policies/payroll-policies.service.ts` + `company-payroll-policy.controller.ts` + `restaurant-payroll-policy.controller.ts` (2026-09-09 verification)
+  - [x] Implement `PATCH /timelogs/:id/correct` (manual correction with audit capture) — `timelogs.controller.ts`/`timelogs.service.ts` (2026-09-09 verification)
+  - [x] **Bug fix (found during Phase 6 Reporting work, decided by product-owner 2026-09-09):** `correct()` never clears `autoClosedAt` when a correction supplies `clockOutAt`. Per TDD §8.4's revision note, `autoClosedAt` is a live "still needs correction" flag, not a permanent historical marker — `correct()` must null it out whenever `dto.clockOutAt !== undefined` (both the reopen-to-`null` branch and the recompute branch), but leave it set if only `breakStartAt`/`breakEndAt` were corrected. Blocks the Phase 6 `pendingCorrectionCount` dashboard counter from ever reaching zero for rows a manager has actually fixed. **Fixed**: `TimeLogsService.correct()` (`apps/api/src/timelogs/timelogs.service.ts` ~line 308-346) now sets `autoClosedAt: null` whenever `dto.clockOutAt !== undefined`, `undefined` (untouched) otherwise; covered by `timelogs.e2e-spec.ts`'s "clears autoClosedAt when a correction supplies a real corrected clockOutAt" / "leaves autoClosedAt set when a correction only touches break times" / "clears autoClosedAt when a correction explicitly reopens the shift" (2026-09-09 verification)
+  - [x] Implement abandoned-shift alert scan (5-min BullMQ job; fires once per `TimeLog`) — `apps/api/src/timelogs/abandoned-shift.processor.ts`/`abandoned-shift.queue.ts` (`ALERT_SCAN_INTERVAL_MS = 5 * 60 * 1000`) (2026-09-09 verification)
+  - [x] Implement abandoned-shift safety-net auto-close (hourly BullMQ job; 16h cap) — same processor (`AUTO_CLOSE_INTERVAL_MS = 60 * 60 * 1000`, `AUTO_CLOSE_HARD_CAP_MINUTES = 16 * 60`) (2026-09-09 verification)
   - [x] Implement weekly-hour-cap alert (at clock-out, if `weeklyHourCap` exceeded) — TDD §8.5, `TimeLogsService.clockOut()` (2026-09-09)
   - [x] Implement `WeeklyHourCapService.getWeekToDatePaidMinutes()` — `apps/api/src/timelogs/weekly-hour-cap.service.ts` (2026-09-09)
-  - [ ] Update audit logging for `TimeLog` changes + abandoned alerts + auto-closes
-  - [ ] Add `TimeLog` to audited-model list
+  - [x] Update audit logging for `TimeLog` changes + abandoned alerts + auto-closes — `correct()`/clock endpoints audited via `AuditLogInterceptor`; `abandoned-shift.processor.ts` calls `AuditLogService.buildRecordOp(...)`/`.record(...)` directly for the alert-scan and auto-close paths (no HTTP request context available in a BullMQ job) (2026-09-09 verification)
+  - [x] Add `TimeLog` to audited-model list — `AuditMetadata.entityType` includes `'TimeLog'`, with `captureBeforeModel: 'timeLog'` support for corrections (2026-09-09 verification)
   - [x] Build the `/realtime` `WebSocketGateway` itself (namespace, room auth, Redis adapter) — was a complete gap (no `@WebSocketGateway` existed anywhere) until 2026-09-09; see `apps/api/src/realtime/`
   - [x] Wire `timelog.updated` real-time event emission on clock-in/out/break-start/break-end (`RealtimeGateway`, TDD §10 — 2026-09-09)
   - [x] Wire `timelog.abandoned_alert` real-time event emission on the alert-scan job (`RealtimeGateway`, TDD §10 — 2026-09-09)
   - [x] Wire `timelog.weekly_cap_alert` real-time event emission — `WeeklyHourCapService` now exists; emitted from `TimeLogsService.clockOut()` in the same transaction as the payroll-adjustment write (TDD §10/§8.5 — 2026-09-09)
 
 - [ ] **Frontend Implementation (`web-admin`)**
-  - [ ] Build `TimeLogRow` component (displays `paidMinutes`/`breakMinutes` + tooltip over `adjustmentPolicySnapshot`)
-  - [ ] Build `PayrollPolicyForm` component (scope toggle + rounding/grace/auto-deduct fields)
-  - [ ] Build `TimeLogsEditorView` (pure components + hooks for viewing/correcting logs)
-  - [ ] Implement `usePayrollPolicy` hook (fetch active policy, write policy)
-  - [ ] Implement `useTimeTracking` hook (shares logic with kiosk; supports manual correction flow)
-  - [ ] Add payroll policy settings screen to admin app
-  - [ ] Add time-log viewer/corrector to admin app
-  - [ ] Display real-time alerts: `timelog.abandoned_alert`, `timelog.weekly_cap_alert`
-  - [ ] Show persistent banner for abandoned shifts (unresolved operational problem)
-  - [ ] Show auto-dismissing toast for weekly cap alerts (informational)
+  - [ ] Build `TimeLogRow` component (displays `paidMinutes`/`breakMinutes` + tooltip over `adjustmentPolicySnapshot`) — not found anywhere in `apps/web-admin/src` — still open
+  - [x] Build `PayrollPolicyForm` component (scope toggle + rounding/grace/auto-deduct fields) — `apps/web-admin/src/components/PayrollPolicyForm` (2026-09-09 verification)
+  - [ ] Build `TimeLogsEditorView` (pure components + hooks for viewing/correcting logs) — not found; no dedicated time-log viewer/corrector View exists yet — still open
+  - [x] Implement `usePayrollPolicy` hook (fetch active policy, write policy) — `apps/web-admin/src/hooks/usePayrollPolicy.ts` (2026-09-09 verification)
+  - [x] Implement `useTimeTracking` hook (shares logic with kiosk; supports manual correction flow) — `apps/web-admin/src/hooks/useTimeTracking.ts` exposes `correctTimeLog` (2026-09-09 verification)
+  - [x] Add payroll policy settings screen to admin app — `/companies/:companyId/payroll-policy` route + top-nav "Payroll Policy" link (2026-09-09 verification)
+  - [ ] Add time-log viewer/corrector to admin app — no route/page exists for browsing/correcting individual `TimeLog` rows (only the abandoned-shift count and weekly-cap toast are surfaced); still open, blocked on `TimeLogRow`/`TimeLogsEditorView` above
+  - [x] Display real-time alerts: `timelog.abandoned_alert`, `timelog.weekly_cap_alert` — `useTimeTracking` (`apps/web-admin/src/hooks/useTimeTracking.ts`) subscribes to both and exposes `unresolvedAbandonedTimeLogs` + fires a toast on `timelog.weekly_cap_alert` (2026-09-09 verification)
+  - [x] Show persistent banner for abandoned shifts (unresolved operational problem) — `AbandonedShiftBanner`, wired into `StaffManagementView` (2026-09-09 verification)
+  - [x] Show auto-dismissing toast for weekly cap alerts (informational) — `useTimeTracking`'s `handleWeeklyCapAlert` calls `toast.show(..., 'info')`; `ToastHost` auto-hides non-error toasts after 4s (2026-09-09 verification)
 
 - [ ] **Frontend Implementation (`web-kiosk`)**
-  - [ ] Build `PinPad` component (numeric keypad, emits digits via callback)
-  - [ ] Build `ClockActionButton` component (status-derived label/color)
-  - [ ] Build `KioskPunchView` (pure components + `useTimeTracking` hook)
-  - [ ] Build `KioskPage` (route-level, app shell)
-  - [ ] Implement staff picker (list or tile-based per kiosk UX)
-  - [ ] Implement PIN entry + clock-in/out/break flow
-  - [ ] Handle device revocation signal (`device.revoked` WS event) + force re-enrollment prompt
+  - [x] Build `PinPad` component (numeric keypad, emits digits via callback) — `apps/web-kiosk/src/components/PinPad` (2026-09-09 verification)
+  - [x] Build `ClockActionButton` component (status-derived label/color) — `apps/web-kiosk/src/components/ClockActionButton` (2026-09-09 verification)
+  - [x] Build `KioskPunchView` (pure components + `useTimeTracking` hook) — `apps/web-kiosk/src/views/KioskPunchView` (2026-09-09 verification)
+  - [x] Build `KioskPage` (route-level, app shell) — `apps/web-kiosk/src/pages/KioskPage.tsx` (2026-09-09 verification)
+  - [x] Implement staff picker (list or tile-based per kiosk UX) — `apps/web-kiosk/src/views/StaffPickerView` + `components/StaffPickerTile` (2026-09-09 verification)
+  - [x] Implement PIN entry + clock-in/out/break flow — `KioskPunchView`/`PinPad`/`ClockActionButton`/`ActiveShiftPanel` (2026-09-09 verification)
+  - [x] Handle device revocation signal (`device.revoked` WS event) + force re-enrollment prompt — `apps/web-kiosk/src/contexts/DeviceContext.tsx` (2026-09-09 verification)
 
 - [ ] **Testing**
-  - [ ] `payroll-adjustment.calculator.spec.ts` (unit): table-driven tests for each `RoundingDirection`, grace-period edges, auto-deduct threshold, no-policy case
-  - [ ] `timelog-correction.e2e-spec.ts`: correction recomputes correctly, pre-correction values in history, cross-restaurant rejection (404)
-  - [ ] `abandoned-shift.e2e-spec.ts`: alert fires once, auto-close sets `clockOutAt`/`paidMinutes`/`autoClosedAt`, visible in history
-  - [ ] `double-clockin.e2e-spec.ts`: concurrent clock-in resolves one 201 and one 409 (partial unique index)
-  - [ ] `weekly-hour-cap.e2e-spec.ts`: clock-out at/past cap fires alert + audit, no `paidMinutes` alteration, no alert if cap unset
-  - [ ] Payroll report accuracy: JSON + CSV agreement, no independent recomputation
+  - [x] `payroll-adjustment.calculator.spec.ts` (unit): table-driven tests for each `RoundingDirection`, grace-period edges, auto-deduct threshold, no-policy case — confirmed present with dedicated `describe` blocks for UP/DOWN/NEAREST, the grace-period boundary sweep, explicit-break-vs-auto-deduct precedence, exact-threshold boundary, and the no-policy case (2026-09-09 verification)
+  - [x] `timelog-correction.e2e-spec.ts`: correction recomputes correctly, pre-correction values in history, cross-restaurant rejection (404) — implemented as the `PATCH /timelogs/:id/correct` describe block inside `apps/api/test/timelogs.e2e-spec.ts` (same coverage, different filename) (2026-09-09 verification)
+  - [ ] `abandoned-shift.e2e-spec.ts`: alert fires once, auto-close sets `clockOutAt`/`paidMinutes`/`autoClosedAt`, visible in history — no such spec file exists anywhere in `apps/api/test` or `apps/api/src`; the feature is built (see Backend Implementation above) but has no automated test — still open for `qa`
+  - [x] `double-clockin.e2e-spec.ts`: concurrent clock-in resolves one 201 and one 409 (partial unique index) — implemented as a case inside `apps/api/test/timelogs.e2e-spec.ts` ("409s a second clock-in while one is already open") (2026-09-09 verification)
+  - [ ] `weekly-hour-cap.e2e-spec.ts`: clock-out at/past cap fires alert + audit, no `paidMinutes` alteration, no alert if cap unset — no such spec exists; `staff-crud.e2e-spec.ts` only tests `weeklyHourCap` as a plain `Staff` field (CRUD), not the clock-out alert/audit behavior — still open for `qa`
+  - [ ] Payroll report accuracy: JSON + CSV agreement, no independent recomputation — no e2e test found for `reporting.controller.ts`'s payroll report endpoints at all (see Phase 6 Testing) — still open
   - [x] Open question resolution: rounding/grace interaction validated against real payroll example — see TDD §8.1 revision note (2026-09-09); DTO-layer fix (`gracePeriodMinutes ≤ floor(increment/2)`, `GracePeriodWithinRoundingIncrementConstraint` on `UpsertPayrollPolicyRequestDto`) landed and reviewer-confirmed fail-closed, plus the calculator-level boundary test (`grace=7` at `increment=15`, remainder 7→floor/8→ceil sweep) in `payroll-adjustment.calculator.spec.ts`
-  - [ ] Open question resolution: PIN uniqueness scope decision (bcrypt salt per-call collision risk)
+  - [x] Open question resolution: PIN uniqueness scope decision (bcrypt salt per-call collision risk) — resolved per the FEATURE_DESIGN.md decision above (accept collisions, disambiguate via staff-picker at kiosk, TDD §17a); implemented (`StaffPickerView`/`StaffPickerTile` in `web-kiosk`) and tested (`cross-restaurant-isolation.e2e-spec.ts`: "two staff in same restaurant can have the same PIN (collision accepted per TDD §17a)", "same PIN can exist in different restaurants") (2026-09-09 verification)
 
 ---
 
@@ -228,27 +232,27 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 ### Tasks
 
 - [ ] **Backend Implementation**
-  - [ ] Implement `ReportingService` (read-only, aggregates existing `TimeLog` truth)
-  - [ ] Implement `GET /restaurants/:id/reports/payroll?startDate&endDate` (JSON)
-  - [ ] Implement `GET /restaurants/:id/reports/payroll/export.csv?startDate&endDate` (CSV stream via `StreamableFile`)
-  - [ ] Implement `GET /companies/:id/reports/dashboard` (summary counters)
-  - [ ] Implement cursor-based Prisma query for large CSV exports (streaming, no materialization)
-  - [ ] Apply `OWNER`/`MANAGER` role scoping (own restaurants only for `MANAGER`)
+  - [x] Implement `ReportingService` (read-only, aggregates existing `TimeLog` truth) — `apps/api/src/reporting/reporting.service.ts` (2026-09-09 verification)
+  - [x] Implement `GET /restaurants/:id/reports/payroll?startDate&endDate` (JSON) — `reporting.controller.ts` (2026-09-09 verification)
+  - [x] Implement `GET /restaurants/:id/reports/payroll/export.csv?startDate&endDate` (CSV stream via `StreamableFile`) — `reporting.controller.ts` (2026-09-09 verification)
+  - [x] Implement `GET /companies/:id/reports/dashboard` (summary counters) — `reporting.controller.ts` (2026-09-09 verification)
+  - [x] Implement cursor-based Prisma query for large CSV exports (streaming, no materialization) — `ReportingService.streamPayrollReportCsvLines`/`streamPayrollReportRows` are async generators (2026-09-09 verification)
+  - [x] Apply `OWNER`/`MANAGER` role scoping (own restaurants only for `MANAGER`) — `reporting.controller.ts`'s `assertManagerAccessToRestaurant` + `getDashboardSummary`'s null-vs-restaurantIds split for `OWNER`/`MANAGER` (2026-09-09 verification)
 
 - [ ] **Frontend Implementation (`web-admin`)**
-  - [ ] Build `PayrollReportTable` component (pure, `DataTable` configured)
-  - [ ] Build `DashboardStatsGrid` component (pure, `StatTile` configured)
-  - [ ] Build `ReportDateRangePicker` component (pure, `FormField` family)
-  - [ ] Build `PayrollReportView` (date-range state + fetch + export button)
-  - [ ] Build `PayrollReportPage` (route: `/restaurants/:restaurantId/reports/payroll`)
-  - [ ] Build `DashboardPage` (route: `/companies/:companyId/dashboard`)
-  - [ ] Implement `useReporting` hook (fetch JSON, fetch CSV via authenticated blob download)
-  - [ ] Implement CSV download via `URL.createObjectURL` + synthetic `<a download>` click
+  - [x] Build `PayrollReportTable` component (pure, `DataTable` configured) — `apps/web-admin/src/components/PayrollReportTable` (2026-09-09 verification)
+  - [x] Build `DashboardStatsGrid` component (pure, `StatTile` configured) — `apps/web-admin/src/components/DashboardStatsGrid` (2026-09-09 verification)
+  - [x] Build `ReportDateRangePicker` component (pure, `FormField` family) — `apps/web-admin/src/components/ReportDateRangePicker` (2026-09-09 verification)
+  - [x] Build `PayrollReportView` (date-range state + fetch + export button) — `apps/web-admin/src/views/PayrollReportView` (2026-09-09 verification)
+  - [x] Build `PayrollReportPage` (route: `/restaurants/:restaurantId/reports/payroll`) — `apps/web-admin/src/pages/PayrollReportPage`, routed in `App.tsx` (2026-09-09 verification)
+  - [x] Build `DashboardPage` (route: `/companies/:companyId/dashboard`) — implemented as `DashboardSummaryPage` at `/companies/:companyId/reports/dashboard` (same feature, different route/name) (2026-09-09 verification)
+  - [x] Implement `useReporting` hook (fetch JSON, fetch CSV via authenticated blob download) — `apps/web-admin/src/views/DashboardSummaryView/useReporting.ts` (2026-09-09 verification)
+  - [x] Implement CSV download via `URL.createObjectURL` + synthetic `<a download>` click — `useReporting.ts` (2026-09-09 verification)
 
 - [ ] **Testing**
-  - [ ] `payroll-report.e2e-spec.ts`: JSON/CSV row agreement, no recomputation, `MANAGER` restaurant scoping
-  - [ ] Date-range capping (>1 year rejected with 400)
-  - [ ] Summary counter accuracy (open shifts, unclosed logs, etc.)
+  - [ ] `payroll-report.e2e-spec.ts`: JSON/CSV row agreement, no recomputation, `MANAGER` restaurant scoping — no such spec file exists anywhere under `apps/api/test`; the feature is fully built (see Backend Implementation above) but has zero automated e2e coverage — still open for `qa`
+  - [ ] Date-range capping (>1 year rejected with 400) — implemented (`ReportingService` throws `BadRequestException('Date range must not exceed 1 year.')`, TDD §18.2) but not exercised by any test — still open for `qa`
+  - [ ] Summary counter accuracy (open shifts, unclosed logs, etc.) — `getDashboardSummary()` is implemented but has no automated test — still open for `qa`
 
 ---
 
@@ -262,29 +266,29 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 ### Tasks
 
 - [ ] **Backend Implementation**
-  - [ ] Implement cross-company company list (`GET /platform/companies`)
-  - [ ] Implement suspend/reinstate (`POST /platform/companies/:id/suspend`, `POST /platform/companies/:id/reinstate`)
-  - [ ] Implement suspension check in `TenantGuard` (blocks login + kiosk punch for suspended companies)
-  - [ ] Implement cross-tenant audit log reader (`GET /platform/audit-log`, filterable)
-  - [ ] Already done in Phase 1: Feature flag CRUD
+  - [x] Implement cross-company company list (`GET /platform/companies`) — `apps/api/src/platform-admin/platform-admin.controller.ts` (`@Controller('platform/companies')`) (2026-09-09 verification)
+  - [x] Implement suspend/reinstate (`POST /platform/companies/:id/suspend`, `POST /platform/companies/:id/reinstate`) — same controller (2026-09-09 verification)
+  - [ ] Implement suspension check in `TenantGuard` (blocks login + kiosk punch for suspended companies) — **partially done**: `TenantGuard` (`apps/api/src/common/tenant/tenant.guard.ts`) checks `company.status === 'SUSPENDED'` and blocks the JWT-authenticated admin/owner/manager paths (login-adjacent requests), confirmed by `auth.e2e-spec.ts`'s "403's a suspended company's owner". However, kiosk punch endpoints go through `DeviceAuthGuard`/`DevicesService.verifyDeviceToken()` (`apps/api/src/devices/devices.service.ts`), which does **not** check company suspension status at all — a suspended company's kiosk can still clock in/out. Leaving unchecked: the "blocks kiosk punch" half of this item is not implemented.
+  - [ ] Implement cross-tenant audit log reader (`GET /platform/audit-log`, filterable) — not implemented; `platform-admin.controller.ts` only has `GET /`, `GET /:id`, `POST /:id/suspend`, `POST /:id/reinstate`. The only audit-log reader that exists is per-company (`GET /companies/:id/audit-log` in `companies.controller.ts`), not the cross-tenant/platform-admin-only one this item describes — still open
+  - [x] Already done in Phase 1: Feature flag CRUD
 
 - [ ] **Frontend Implementation (`web-platform`)**
-  - [ ] Build `CompanyRow` component (company list row + suspend/reinstate action)
-  - [ ] Build `FeatureFlagRow` component (catalog default + per-company override toggle)
-  - [ ] Build `AuditLogEntryRow` component (renders one row + JSON metadata viewer)
-  - [ ] Build `CompanyManagementView` (list + suspend/reinstate confirm dialog)
-  - [ ] Build `FeatureFlagAdminView` (catalog + overrides)
-  - [ ] Build `AuditLogViewerView` (filterable, paginated)
-  - [ ] Implement `useFeatureFlagAdmin` hook (read catalog + overrides, write overrides)
-  - [ ] Add routes to `web-platform` app
+  - [x] Build `CompanyRow` component (company list row + suspend/reinstate action) — `apps/web-platform/src/components/CompanyRow` (2026-09-09 verification)
+  - [x] Build `FeatureFlagRow` component (catalog default + per-company override toggle) — `apps/web-platform/src/components/FeatureFlagRow` (2026-09-09 verification)
+  - [ ] Build `AuditLogEntryRow` component (renders one row + JSON metadata viewer) — not found anywhere in `apps/web-platform/src`; consistent with the backend cross-tenant audit-log reader also being unbuilt — still open
+  - [x] Build `CompanyManagementView` (list + suspend/reinstate confirm dialog) — implemented as `apps/web-platform/src/views/CompaniesView` (same feature, different name), uses `ConfirmDialog` for suspend/reinstate (2026-09-09 verification)
+  - [x] Build `FeatureFlagAdminView` (catalog + overrides) — implemented as `apps/web-platform/src/views/FeatureFlagsView` (2026-09-09 verification)
+  - [ ] Build `AuditLogViewerView` (filterable, paginated) — not found; still open, blocked on the backend reader above
+  - [x] Implement `useFeatureFlagAdmin` hook (read catalog + overrides, write overrides) — `apps/web-platform/src/hooks/useFeatureFlagAdmin.ts` (2026-09-09 verification)
+  - [x] Add routes to `web-platform` app — `/`, `/login`, `/companies/:companyId/feature-flags` in `App.tsx` (2026-09-09 verification)
 
 - [ ] **Testing**
-  - [ ] Company suspension blocks owner/manager login (403 via `TenantGuard`)
-  - [ ] Company suspension blocks kiosk punch requests (403)
-  - [ ] Company reinstatement restores both (same test run, no propagation delay)
-  - [ ] `PLATFORM_ADMIN` requests against suspended companies never blocked
-  - [ ] Feature flag override takes precedence over catalog default
-  - [ ] Audit log cross-tenant visibility (platform-admin only)
+  - [x] Company suspension blocks owner/manager login (403 via `TenantGuard`) — `apps/api/test/auth.e2e-spec.ts` ("403's a suspended company's owner") (2026-09-09 verification)
+  - [ ] Company suspension blocks kiosk punch requests (403) — no test exists, and per the Backend Implementation finding above this is not actually enforced yet (`DeviceAuthGuard` doesn't check company status) — still open, this is a real gap not just a test gap
+  - [ ] Company reinstatement restores both (same test run, no propagation delay) — `company-audit-log.e2e-spec.ts` only asserts that suspend/reinstate actions are audited, not that reinstatement actually restores login/punch access — still open for `qa`
+  - [ ] `PLATFORM_ADMIN` requests against suspended companies never blocked — no test found — still open for `qa`
+  - [x] Feature flag override takes precedence over catalog default — `apps/api/test/feature-flags.e2e-spec.ts` ("override wins outright over plan/default") (2026-09-09 verification)
+  - [ ] Audit log cross-tenant visibility (platform-admin only) — no test found, consistent with the backend cross-tenant reader endpoint not existing — still open
 
 ---
 
@@ -292,31 +296,34 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 
 **Sequenced after Phase 1 (requires `Company` and Feature Flag system to exist)**
 
-### Phase B0: Schema + Stripe Adapter
+### Phase B0: Schema + Stripe Adapter — ✅ Complete (2026-09-09 verification), with two explicitly OPEN items noted below
 
-- [ ] **Implement `Plan`/`Subscription`/`Invoice`/`BillingEvent` schema**
-  - [ ] Add Prisma models per `BILLING_FDD.md` §4
-  - [ ] Ensure `companyId` denormalization for tenant scoping
-  - [ ] Implement partial unique constraints (one active `Subscription` per company in `{TRIALING, ACTIVE, PAST_DUE}` status)
+- [x] **Implement `Plan`/`Subscription`/`Invoice`/`BillingEvent` schema**
+  - [x] Add Prisma models per `BILLING_FDD.md` §4 — `prisma/schema.prisma` (also added `PaymentMethod`, the 5th model named in FDD §4's domain model but not in this checklist line)
+  - [x] Ensure `companyId` denormalization for tenant scoping — `Subscription`/`Invoice`/`PaymentMethod` added to the Prisma tenant-scoping middleware's `TENANT_SCOPED_MODELS` (`apps/api/src/common/tenant/tenant-scoping.middleware.ts`) **and** given `ENABLE ROW LEVEL SECURITY` + `tenant_isolation` RLS policies (`prisma/migrations/20260909010000_add_billing_rls_policies/migration.sql`, added after an initial review pass caught the gap) — `Plan` (no `companyId`) and `BillingEvent` (nullable `companyId`, same precedent as `AuditLog`) correctly have neither
+  - [x] Implement partial unique constraints (one active `Subscription` per company in `{TRIALING, ACTIVE, PAST_DUE}` status) — hand-edited SQL in `prisma/migrations/20260909000000_add_billing_b0_schema/migration.sql` (`uniq_one_active_subscription_per_company`); flagged per this project's migration hand-edit invariant
+  - [ ] **OPEN — not yet in this checklist's original scope, still needs `tenant-isolation.e2e-spec.ts` coverage**: the RLS policies above were verified manually via `psql` (`relrowsecurity`/`pg_policies`) but have no automated e2e assertion yet, unlike the other tenant tables in that suite — qa to extend `tenant-isolation.e2e-spec.ts` for `Subscription`/`Invoice`/`PaymentMethod`
 
-- [ ] **Implement `PaymentProviderAdapter` interface**
-  - [ ] Define interface methods: `createCustomer`, `createCheckoutSession`, `cancelSubscription`, `changePlan`, `verifyWebhookSignature`, `parseWebhookEvent`
-  - [ ] Define `NormalizedBillingEvent` types
+- [x] **Implement `PaymentProviderAdapter` interface**
+  - [x] Define interface methods: `createCustomer`, `createCheckoutSession`, `cancelSubscription`, `changePlan`, `verifyWebhookSignature`, `parseWebhookEvent` — `apps/api/src/billing/payment-provider.adapter.ts`
+  - [x] Define `NormalizedBillingEvent` types — same file, 7-member discriminated union
 
-- [ ] **Implement `StripeAdapter`**
-  - [ ] Implement all interface methods against Stripe SDK
-  - [ ] Implement webhook signature verification (HMAC)
-  - [ ] Map Stripe events to `NormalizedBillingEvent`
+- [x] **Implement `StripeAdapter`**
+  - [x] Implement all interface methods against Stripe SDK — `apps/api/src/billing/stripe.adapter.ts`
+  - [x] Implement webhook signature verification (HMAC) — `stripe.webhooks.constructEvent`
+  - [x] Map Stripe events to `NormalizedBillingEvent` — 7 event types mapped, unmapped types throw rather than guess
 
-- [ ] **Implement `BillingService` + `PlanContextResolver` integration**
-  - [ ] Update `FeatureFlagService` to resolve via `PlanContextResolver`
-  - [ ] Implement `PlanContextResolver` interface in `feature-flags` module
-  - [ ] Register `NoopPlanContextResolver` as default (pre-billing)
+- [x] **Implement `BillingService` + `PlanContextResolver` integration**
+  - [x] `FeatureFlagService` already resolves via `PlanContextResolver` (this predates this B0 pass — done in the core Phase 1 feature-flags work, verified still passing unchanged)
+  - [x] `PlanContextResolver` interface already exists in `feature-flags` module (same — predates this pass)
+  - [x] `NoopPlanContextResolver` remains registered as `AppModule`'s default (verified unchanged) — `apps/api/src/billing/billing-plan-context.resolver.ts` adds the real `BillingPlanContextResolver` implementation and `apps/api/src/billing/billing.service.ts` adds `BillingService`, both unit-tested, but:
+  - [ ] **OPEN — deliberately deferred, not a guess**: `BillingModule`/`BillingPlanContextResolver` is NOT wired into `AppModule`/`FeatureFlagsModule`'s `PLAN_CONTEXT_RESOLVER` token yet (`StripeAdapter` throws at construction without `STRIPE_SECRET_KEY`, which isn't set in `.env.local`/`.env.test` — wiring it in now would break app bootstrap everywhere).
+  - [x] **RESOLVED (product-owner, 2026-09-09)**: `AuthService`'s `CompanyCreatedEvent` still has no listener creating an initial `Subscription`, but the previously-open TRIALING-vs-ACTIVE tension between TDD §7.4 and BILLING_FDD §7 is now decided and documented in both docs — status branches on the resolved plan's `trialDays`, not on whether `requestedPlanKey` was given: `trialDays > 0` → `TRIALING`/`trialEndsAt = now + plan.trialDays`; `trialDays = 0` (FREE's case, always) → `ACTIVE`/`trialEndsAt = null`. See `BILLING_FDD.md` §3/§7 (revision note) and `TDD/TECHNICAL_DESIGN.md` §7.4 (revision note). The listener implementation itself (and confirming `FREE.trialDays` is actually seeded as `0`) is still open backend-engineer work — this line only unblocks it.
 
-- [ ] **Testing**
-  - [ ] Stripe adapter contract suite (all methods return expected types)
-  - [ ] Feature flag resolution: override → plan.featureKeys → catalog default
-  - [ ] Test-double `PlanContextResolver`: `{ hasActivePlan: true, featureKeys: [] }` does NOT enable `Feature.defaultEnabled=true` features
+- [x] **Testing**
+  - [x] Stripe adapter contract suite (all methods return expected types) — `apps/api/src/billing/stripe.adapter.spec.ts`, 17 tests, mocked Stripe SDK
+  - [x] Feature flag resolution: override → plan.featureKeys → catalog default — pre-existing `apps/api/src/feature-flags/feature-flag.service.spec.ts`, re-verified passing unchanged
+  - [x] Test-double `PlanContextResolver`: `{ hasActivePlan: true, featureKeys: [] }` does NOT enable `Feature.defaultEnabled=true` features — same file, existing test; also added an equivalent assertion in `billing-plan-context.resolver.spec.ts` for the real resolver
 
 ---
 
@@ -543,21 +550,21 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 - [x] Email delivery (mock/console adapter)
 
 ### Phases 2–7
-- [ ] Restaurant/Staff CRUD + cross-tenant isolation
-- [ ] Device enrollment + trust verification
-- [ ] Shift scheduling + AI generation (mock Gemini)
-- [ ] Payroll computation (all rounding directions, grace periods, auto-deduct)
-- [ ] Manual correction + audit trail
-- [ ] Abandoned-shift alerts + safety-net auto-close
-- [ ] Weekly hour cap alerts
-- [ ] Reporting (JSON/CSV agreement, no recomputation)
-- [ ] Real-time WebSocket events (staff, shift, timelog, device, schedule)
-- [ ] Rate limiting (PIN, enrollment, AI generation, invite, login, password-reset)
-- [ ] Company suspension + reinstatement
-- [ ] Double clock-in prevention (partial unique index)
-- [ ] Multi-restaurant staff/manager isolation
-- [ ] Audit log visibility (per-company + per-restaurant scoping)
-- [ ] Team member invites + revocation
+- [x] Restaurant/Staff CRUD + cross-tenant isolation — `restaurant-crud.e2e-spec.ts`, `staff-crud.e2e-spec.ts`, `cross-restaurant-isolation.e2e-spec.ts` (2026-09-09 verification)
+- [x] Device enrollment + trust verification — `device-trust.e2e-spec.ts` (2026-09-09 verification)
+- [x] Shift scheduling + AI generation (mock Gemini) — `shifts.e2e-spec.ts`, `schedules-ai.e2e-spec.ts`, `gemini-http-schedule.client.spec.ts` (2026-09-09 verification)
+- [x] Payroll computation (all rounding directions, grace periods, auto-deduct) — `payroll-adjustment.calculator.spec.ts` (2026-09-09 verification)
+- [x] Manual correction + audit trail — `timelogs.e2e-spec.ts`'s `PATCH /timelogs/:id/correct` describe block (2026-09-09 verification)
+- [ ] Abandoned-shift alerts + safety-net auto-close — feature is built (`abandoned-shift.processor.ts`), but no `*.e2e-spec.ts` exercises the alert-scan/auto-close BullMQ jobs — still open for `qa`
+- [ ] Weekly hour cap alerts — `computeAtClockOut` logic is built, but no e2e test exercises the alert-fires-at-cap / no-alteration-of-paidMinutes / no-alert-if-unset behavior — still open for `qa`
+- [ ] Reporting (JSON/CSV agreement, no recomputation) — `reporting` module is fully built but has zero e2e coverage — still open for `qa`
+- [ ] Real-time WebSocket events (staff, shift, timelog, device, schedule) — only `staff.updated` has an automated spec (`staff-list-websocket.e2e-spec.ts`); `shift.published`, `schedule.ai_job.completed`, `timelog.updated`, `timelog.abandoned_alert`, `timelog.weekly_cap_alert`, `device.revoked` are all built and manually verified but have no automated WS e2e coverage — still open for `qa`
+- [ ] Rate limiting (PIN, enrollment, AI generation, invite, login, password-reset) — PIN (`staff-identify.e2e-spec.ts`), enrollment (`device-trust.e2e-spec.ts`), AI generation (`ai-schedule-abuse.e2e-spec.ts`), and login (`auth.e2e-spec.ts`) all have dedicated 429 tests, but invite-send and password-reset rate limiting have no corresponding test found — leaving unchecked since the item bundles all six and two are untested
+- [ ] Company suspension + reinstatement — login-blocking is tested (`auth.e2e-spec.ts`), but reinstatement-restores-access, kiosk-punch-blocking, and `PLATFORM_ADMIN` bypass are not — see Phase 7 Testing above for the itemized breakdown — still open for `qa`
+- [x] Double clock-in prevention (partial unique index) — `timelogs.e2e-spec.ts` ("409s a second clock-in while one is already open") (2026-09-09 verification)
+- [x] Multi-restaurant staff/manager isolation — `cross-restaurant-isolation.e2e-spec.ts` ("manager sees staff only from managed restaurants") (2026-09-09 verification)
+- [x] Audit log visibility (per-company + per-restaurant scoping) — `company-audit-log.e2e-spec.ts` + `cross-restaurant-isolation.e2e-spec.ts` ("manager sees audit logs only for their restaurants") (2026-09-09 verification)
+- [x] Team member invites + revocation — `invite-flow.e2e-spec.ts` (send, accept, co-owner removal) (2026-09-09 verification)
 
 ### Billing Phases (B0–B4)
 - [ ] Adapter contract suite (Stripe + Razorpay, identical behavior)
@@ -644,6 +651,6 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 
 ---
 
-*Last updated: 2026-09-08*  
+*Last updated: 2026-09-09*  
 *Maintained by: Development Team*  
 *Review cycle: End of each phase*

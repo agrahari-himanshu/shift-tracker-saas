@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 /**
  * TDD §14 — nestjs-pino replaces Nest's default console logger, JSON to stdout, shipped to
  * CloudWatch via the ECS `awslogs` log driver (no app-side AWS integration). The redact list
- * covers every secret-bearing field named across this design (password, pin, *Hash fields).
+ * covers every secret-bearing field named across this design (password, pin, *Hash fields;
+ * extended in BILLING_FDD §11 (Phase B0) to cover provider API keys/webhook signing secrets).
  */
 @Module({
   imports: [
@@ -27,6 +28,12 @@ import { randomUUID } from 'node:crypto';
               '*.pinHash',
               '*.secretHash',
               '*.tokenHash',
+              // BILLING_FDD §11 (Phase B0): provider API keys/webhook signing secrets must
+              // never appear in structured logs, however they end up on a logged object.
+              '*.apiKey',
+              '*.secretKey',
+              '*.webhookSecret',
+              '*.signingSecret',
             ],
             censor: '[redacted]',
           },

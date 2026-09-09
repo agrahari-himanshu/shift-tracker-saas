@@ -18,7 +18,7 @@ Company provisioning and payment-provider integration were explicitly excluded f
 
 **`Plan`** (platform-defined catalog, not per-company): `id, key (FREE | PRO | ENTERPRISE), name, priceAmount, currency, billingInterval (MONTHLY | YEARLY), trialDays (0 = none, default 14 for paid tiers), maxRestaurants (nullable = unlimited), maxStaffPerRestaurant (nullable), featureKeys (string[], references core FDD §5 Feature.key), isActive, createdAt, updatedAt`.
 
-`FREE` is always a real, non-deletable row — it's the fallback every lapsed/canceled company resolves to (§8), not a special-cased null state.
+`FREE` is always a real, non-deletable row — it's the fallback every lapsed/canceled company resolves to (§8), not a special-cased null state. `FREE.trialDays = 0` — this is load-bearing, not incidental: it's what makes the §7 signup branch on `trialDays` (rather than on whether a plan was explicitly requested) resolve FREE to `ACTIVE` and every paid tier to `TRIALING`.
 
 ## 4. Domain Model
 
@@ -66,7 +66,7 @@ Two routes, one per provider: `POST /billing/webhooks/stripe`, `POST /billing/we
 
 ## 7. Plan Lifecycle
 
-- **Signup:** `Company` created → `Subscription` created with `status=TRIALING`, `trialEndsAt = now + plan.trialDays`. No payment method required during trial (both Stripe and Razorpay support card-free trial checkout) — a method is only collected if/when the company converts or picks a plan with `trialDays=0`.
+- **Signup:** `Company` created → (async, via `CompanyCreatedEvent`, per TDD §7.4 — not inline in the signup transaction, so `auth` stays free of a dependency on `billing`) `Subscription` created against the resolved plan (`requestedPlanKey` if given, `FREE` otherwise). Status branches on that plan's `trialDays`, not on whether a plan was explicitly requested: `trialDays > 0` → `status=TRIALING`, `trialEndsAt = now + plan.trialDays`; `trialDays = 0` (FREE's case, always — see §3) → `status=ACTIVE`, `trialEndsAt = null`. *Revision note (product-owner, 2026-09-09): the original wording here implied `TRIALING` unconditionally, which — applied to a no-`requestedPlanKey` signup landing on FREE with `trialDays=0` — produced a `Subscription` claiming a trial that was already over the instant it was created. `TRIALING` with a past/concurrent `trialEndsAt` isn't a real status, it's a lie about there being a trial in progress (the "one real value per record, never hidden" principle, FDD §1/§6) — FREE is this module's steady state (§3), not a temporary one, so it never presents as mid-trial. No payment method is required at signup for either branch (both Stripe and Razorpay support card-free trial checkout for the paid-tier/TRIALING branch; FREE never asks for one) — a method is only collected if/when the company converts to, or is directly signed up on, a paid plan.*
 - **Upgrade/downgrade:** `Company Owner` action → `changePlan` on the current adapter → `Subscription.planId` updates once the provider confirms, effective per the adapter-returned `effectiveAt` (§5).
 - **Cancellation:** `Company Owner` action sets `cancelAtPeriodEnd=true`; `Subscription.status` stays `ACTIVE` through `currentPeriodEnd`, then a recurring BullMQ job transitions it into the lapse path (§8) — no separate cancellation state machine needed.
 

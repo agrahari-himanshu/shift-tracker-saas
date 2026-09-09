@@ -13,6 +13,15 @@ const TENANT_SCOPED_MODELS = new Set([
   'PayrollAdjustmentPolicy',
   'RestaurantManager',
   'Invite',
+  // BILLING_FDD §4 (Phase B0): Subscription/Invoice/PaymentMethod are always tenant-owned with
+  // a required companyId — same fail-closed treatment as everything else above. BillingEvent
+  // is deliberately NOT included here: its companyId is nullable until a queued job resolves
+  // it (BILLING_FDD §4/§6) and the initial insert happens from an unauthenticated webhook
+  // route with no companyId in AsyncLocalStorage context at all, by construction — the same
+  // precedent already set for AuditLog's nullable companyId (platform/system-triggered writes).
+  'Subscription',
+  'Invoice',
+  'PaymentMethod',
 ]);
 
 /**
