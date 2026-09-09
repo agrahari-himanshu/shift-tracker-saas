@@ -102,6 +102,20 @@ export class RestaurantManagerService {
   }
 
   /**
+   * List every restaurantId a user manages within a given company (TDD §18.2's dashboard
+   * endpoint reuses the same Manager-scoping rule as `GET /companies/:id/audit-log`, §5) —
+   * `AuthorizationService.getAccessibleRestaurantIds` is the one caller of this, so no
+   * controller inlines a `RestaurantManager` lookup itself.
+   */
+  async listManagedRestaurantIds(userId: string, companyId: string): Promise<string[]> {
+    const rows = await this.prisma.restaurantManager.findMany({
+      where: { userId, companyId },
+      select: { restaurantId: true },
+    });
+    return rows.map((row) => row.restaurantId);
+  }
+
+  /**
    * Check if a user is a manager for a specific restaurant (TDD §6.1).
    * Verifies that the user is a manager AND that the restaurant belongs to the company.
    * Used by AuthorizationService to verify MANAGER role permissions and restrict cross-restaurant access.

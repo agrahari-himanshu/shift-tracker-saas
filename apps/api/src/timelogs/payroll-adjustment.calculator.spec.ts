@@ -149,6 +149,51 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       });
       expect(result.paidMinutes).toBe(90);
     });
+
+    describe('grace at the now-DTO-enforced max boundary (increment=15, grace=7 === floor(15/2)) — TDD §8.1 revision note (2026-09-09)', () => {
+      // The DTO layer (GracePeriodWithinRoundingIncrementConstraint) now rejects any
+      // gracePeriodMinutes > floor(increment / 2), so grace=7 is the largest value a policy can
+      // ever reach this calculator with for increment=15. This confirms the fix is load-bearing
+      // end-to-end: at that boundary the two grace conditions
+      // (`remainder >= increment - grace` and `remainder <= grace`) partition remainder 1..14
+      // cleanly in half with no overlap — remainder=7 (the floor-grace edge) resolves to floor,
+      // and remainder=8 (the ceil-grace edge, one past it) resolves to ceil.
+      it('remainder=7 (== grace) rounds to the floor boundary', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(7), // 15-min increment: floor=0, ceil=15, remainder=7
+          breakStartAt: null,
+          breakEndAt: null,
+          policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 7 }),
+        });
+        expect(result.paidMinutes).toBe(0);
+      });
+
+      it('remainder=8 (== increment - grace) rounds to the ceil boundary', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(8), // 15-min increment: floor=0, ceil=15, remainder=8
+          breakStartAt: null,
+          breakEndAt: null,
+          policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 7 }),
+        });
+        expect(result.paidMinutes).toBe(15);
+      });
+
+      it('sweeps every remainder 1..14 and finds a clean floor/ceil partition with no overlap', () => {
+        for (let remainder = 1; remainder <= 14; remainder += 1) {
+          const result = computePaidMinutes({
+            clockInAt: baseClockIn,
+            clockOutAt: clockOutAfterMinutes(remainder),
+            breakStartAt: null,
+            breakEndAt: null,
+            policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 7 }),
+          });
+          const expected = remainder <= 7 ? 0 : 15;
+          expect(result.paidMinutes).toBe(expected);
+        }
+      });
+    });
   });
 
   describe('explicit break vs. auto-deduct precedence (§8.1 steps 2-3)', () => {

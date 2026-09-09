@@ -75,3 +75,8 @@ export * from './payroll-policies/payroll-policy-response.dto';
 export * from './schedules-ai/generate-ai-schedule-request.dto';
 export * from './schedules-ai/ai-schedule-job-response.dto';
 export * from './schedules-ai/publish-ai-schedule-response.dto';
+
+// Reporting
+export * from './reporting/report-date-range-query.dto';
+export * from './reporting/payroll-report-response.dto';
+export * from './reporting/dashboard-summary-response.dto';

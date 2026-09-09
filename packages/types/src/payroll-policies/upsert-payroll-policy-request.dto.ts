@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsEnum, IsInt, IsOptional, Min } from 'class-validator';
+import { GracePeriodWithinRoundingIncrement } from './grace-period-within-rounding-increment.validator';
 
 /**
  * TDD §8.2/§3 — request body for `PUT /companies/:id/payroll-policy` and
@@ -26,7 +27,13 @@ export class UpsertPayrollPolicyRequestDto {
 
   @IsInt()
   @Min(0)
-  @ApiProperty({ example: 5, description: 'Only affects NEAREST rounding (TDD §8.1).' })
+  @GracePeriodWithinRoundingIncrement()
+  @ApiProperty({
+    example: 5,
+    description:
+      'Only affects NEAREST rounding (TDD §8.1). Must be <= Math.floor(roundingIncrementMinutes / 2) — ' +
+      'past that bound the NEAREST grace conditions overlap and produce an incorrect result.',
+  })
   gracePeriodMinutes!: number;
 
   @IsInt()

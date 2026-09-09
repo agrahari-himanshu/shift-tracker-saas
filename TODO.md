@@ -166,6 +166,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] Implement policy resolution (Restaurant → Company → null)
   - [ ] Implement `PayrollAdjustmentPolicyService` (company/restaurant-level CRUD)
   - [ ] Implement `PATCH /timelogs/:id/correct` (manual correction with audit capture)
+  - [ ] **Bug fix (found during Phase 6 Reporting work, decided by product-owner 2026-09-09):** `correct()` never clears `autoClosedAt` when a correction supplies `clockOutAt`. Per TDD §8.4's revision note, `autoClosedAt` is a live "still needs correction" flag, not a permanent historical marker — `correct()` must null it out whenever `dto.clockOutAt !== undefined` (both the reopen-to-`null` branch and the recompute branch), but leave it set if only `breakStartAt`/`breakEndAt` were corrected. Blocks the Phase 6 `pendingCorrectionCount` dashboard counter from ever reaching zero for rows a manager has actually fixed.
   - [ ] Implement abandoned-shift alert scan (5-min BullMQ job; fires once per `TimeLog`)
   - [ ] Implement abandoned-shift safety-net auto-close (hourly BullMQ job; 16h cap)
   - [ ] Implement weekly-hour-cap alert (at clock-out, if `weeklyHourCap` exceeded)
@@ -201,7 +202,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] `double-clockin.e2e-spec.ts`: concurrent clock-in resolves one 201 and one 409 (partial unique index)
   - [ ] `weekly-hour-cap.e2e-spec.ts`: clock-out at/past cap fires alert + audit, no `paidMinutes` alteration, no alert if cap unset
   - [ ] Payroll report accuracy: JSON + CSV agreement, no independent recomputation
-  - [ ] Open question resolution: rounding/grace interaction validated against real payroll example
+  - [x] Open question resolution: rounding/grace interaction validated against real payroll example — see TDD §8.1 revision note (2026-09-09); DTO-layer fix (`gracePeriodMinutes ≤ floor(increment/2)`, `GracePeriodWithinRoundingIncrementConstraint` on `UpsertPayrollPolicyRequestDto`) landed and reviewer-confirmed fail-closed, plus the calculator-level boundary test (`grace=7` at `increment=15`, remainder 7→floor/8→ceil sweep) in `payroll-adjustment.calculator.spec.ts`
   - [ ] Open question resolution: PIN uniqueness scope decision (bcrypt salt per-call collision risk)
 
 ---
@@ -486,7 +487,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
 - [x] **PIN uniqueness enforcement (DECIDED 2026-09-08):** Accept PIN collisions, disambiguate via staff-picker at kiosk. See TDD §17a for rationale. → Unblocks Phase 2
 
 **TECHNICAL_DESIGN.md**
-- [ ] **Rounding/grace interaction:** `applyRounding` NEAREST-with-grace formula is self-consistent but not validated against real payroll-policy example. **Decision needed:** confirm with product before Phase 5 ships. → Blocks Phase 5 final QA
+- [x] **Rounding/grace interaction (DECIDED 2026-09-09):** Worked example validation found `gracePeriodMinutes` is a documented no-op for every realistic config (`grace ≤ increment/2`) and a real ordering bug for `grace > increment/2` (ceil silently wins the overlap, contradicting the floor-grace clause and plain nearest). Fix is at the DTO layer, not the formula: reject `gracePeriodMinutes > floor(increment/2)` on `PayrollAdjustmentPolicy` create/update. `applyRounding` itself is unchanged. See TDD §8.1 revision note (2026-09-09). → DTO bound check landed (reviewer-confirmed fail-closed) plus the calculator-level boundary test at the now-max-valid `grace=7`/`increment=15`; Phase 5 final QA unblocked
 - [ ] **`AsyncLocalStorage` vs. Nest `REQUEST`-scoped providers:** Both work; trade-off between performance (avoid DI resolution per request) vs. care that context is set before Prisma middleware runs. → Prototype both in Phase 0, decide before Phase 1 ships
 
 **FRONTEND_TECHNICAL_DESIGN.md**

@@ -55,4 +55,22 @@ export class AuthorizationService {
 
     return false;
   }
+
+  /**
+   * TDD §18.2 — `GET /companies/:id/reports/dashboard` scopes exactly like
+   * `GET /companies/:id/audit-log` (§5): `OWNER`/`PLATFORM_ADMIN` see the whole company (`null`
+   * = "no restaurant filter needed"), `MANAGER` is restricted to their own
+   * `RestaurantManager` rows (an empty array, not `null`, if they manage none — callers must
+   * apply it as an explicit `restaurantId IN (...)` filter, never skip filtering on an empty
+   * result, so a Manager with zero assignments fails closed to zero rows rather than falling
+   * through to the unfiltered company-wide query).
+   */
+  async getAccessibleRestaurantIds(user: AuthenticatedUser | undefined, companyId: string): Promise<string[] | null> {
+    if (!user) return [];
+    if (user.isPlatformAdmin || user.role === 'OWNER') return null;
+    if (user.role === 'MANAGER') {
+      return this.restaurantManagerService.listManagedRestaurantIds(user.userId, companyId);
+    }
+    return [];
+  }
 }

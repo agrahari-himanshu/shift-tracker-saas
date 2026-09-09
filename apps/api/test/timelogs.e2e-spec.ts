@@ -358,6 +358,73 @@ describe('timelogs (e2e)', () => {
         .send({ clockOutAt: new Date().toISOString(), reason: 'trying to peek at another company' })
         .expect(404);
     });
+
+    /**
+     * TDD §8.4 revision note (product-owner, 2026-09-09): `autoClosedAt` is a live "still needs
+     * manager correction" flag, not a permanent historical marker. Seeds a TimeLog directly as
+     * the safety-net auto-close job would have left it (`clockOutAt`/`autoClosedAt` both set,
+     * bypassing a real 16h wait) rather than re-running `AbandonedShiftProcessor.runAutoClose`.
+     */
+    async function seedAutoClosedTimeLog(companyId: string, restaurantId: string, staffId: string) {
+      const clockInAt = new Date(Date.now() - 17 * 60 * 60_000);
+      const clockOutAt = new Date(clockInAt.getTime() + 16 * 60 * 60_000);
+      return tenantContextStorage.run({ companyId }, async () =>
+        prisma.timeLog.create({
+          data: {
+            companyId,
+            restaurantId,
+            staffId,
+            clockInAt,
+            clockOutAt,
+            paidMinutes: 16 * 60,
+            autoClosedAt: new Date(),
+          },
+        }),
+      );
+    }
+
+    it('clears autoClosedAt when a correction supplies a real corrected clockOutAt', async () => {
+      const { owner, restaurantId, staffId } = await setup();
+      const timeLog = await seedAutoClosedTimeLog(owner.companyId, restaurantId, staffId);
+
+      const correctedClockOutAt = new Date(timeLog.clockInAt.getTime() + 8 * 60 * 60_000).toISOString();
+      const res = await request(app.getHttpServer())
+        .patch(`/timelogs/${timeLog.id}/correct`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ clockOutAt: correctedClockOutAt, reason: 'Manager confirmed the actual clock-out time with staff.' })
+        .expect(200);
+
+      expect(res.body.autoClosedAt).toBeNull();
+    });
+
+    it('leaves autoClosedAt set when a correction only touches break times (clockOutAt omitted)', async () => {
+      const { owner, restaurantId, staffId } = await setup();
+      const timeLog = await seedAutoClosedTimeLog(owner.companyId, restaurantId, staffId);
+
+      const breakStartAt = new Date(timeLog.clockInAt.getTime() + 60 * 60_000).toISOString();
+      const breakEndAt = new Date(timeLog.clockInAt.getTime() + 90 * 60_000).toISOString();
+      const res = await request(app.getHttpServer())
+        .patch(`/timelogs/${timeLog.id}/correct`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ breakStartAt, breakEndAt, reason: 'Adding the break the staff member actually took.' })
+        .expect(200);
+
+      expect(res.body.autoClosedAt).not.toBeNull();
+    });
+
+    it('clears autoClosedAt when a correction explicitly reopens the shift (clockOutAt: null)', async () => {
+      const { owner, restaurantId, staffId } = await setup();
+      const timeLog = await seedAutoClosedTimeLog(owner.companyId, restaurantId, staffId);
+
+      const res = await request(app.getHttpServer())
+        .patch(`/timelogs/${timeLog.id}/correct`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ clockOutAt: null, reason: 'Staff is still clocked in; the safety-net close was premature.' })
+        .expect(200);
+
+      expect(res.body.clockOutAt).toBeNull();
+      expect(res.body.autoClosedAt).toBeNull();
+    });
   });
 
   describe('GET /restaurants/:restaurantId/timelogs', () => {

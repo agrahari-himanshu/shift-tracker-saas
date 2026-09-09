@@ -214,7 +214,11 @@ export class TimeLogsService {
     if (clockOutAt === null) {
       // Correction reopened the shift (clockOutAt cleared) — §8.1's formula requires a
       // clockOutAt to compute against; a still-open shift has no `paidMinutes` yet, same as a
-      // freshly created one.
+      // freshly created one. This branch is only reached when `dto.clockOutAt !== undefined`
+      // (see the `clockOutAt` derivation above), so `autoClosedAt` is always cleared here —
+      // §8.4's revision note (2026-09-09): the manager has directly addressed the field the
+      // safety-net job wrote, whether by reopening it or by supplying a real value, so the
+      // "still needs correction" signal is resolved either way.
       return this.prisma.timeLog.update({
         where: { id: timeLogId },
         data: {
@@ -225,6 +229,7 @@ export class TimeLogsService {
           breakMinutes: null,
           paidMinutes: null,
           adjustmentPolicySnapshot: Prisma.DbNull,
+          autoClosedAt: null,
         },
       });
     }
@@ -242,6 +247,13 @@ export class TimeLogsService {
         breakMinutes,
         paidMinutes,
         adjustmentPolicySnapshot: policy ? (policy as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+        // §8.4's revision note (2026-09-09): only clear the live "still needs correction" flag
+        // when this correction actually touched `clockOutAt` — a correction that only supplied
+        // breakStartAt/breakEndAt leaves the synthetic 16h clock-out the safety-net job wrote
+        // standing, uncorrected, so `autoClosedAt` must not be touched in that case. `undefined`
+        // (not omitting the key) is safe here since Prisma's update `data` ignores `undefined`
+        // fields.
+        autoClosedAt: dto.clockOutAt !== undefined ? null : undefined,
       },
     });
   }
