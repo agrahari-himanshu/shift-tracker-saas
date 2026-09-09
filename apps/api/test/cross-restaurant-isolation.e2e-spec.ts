@@ -83,8 +83,16 @@ describe('cross-restaurant-isolation (e2e)', () => {
     restaurantId: string | null = null,
   ) {
     const rawToken = `raw-${invitedEmail}-${Math.random()}`;
+    // NOTE: the callback must be `async` AND internally `await` the Prisma call (not just
+    // return the un-awaited promise) — otherwise the AsyncLocalStorage companyId set by this
+    // `.run()` does not reliably survive into the RLS session-context extension's internal
+    // `$transaction([setConfig, query])` batching, and the create throws
+    // "Tenant-scoped query on Invite with no companyId in request context" from
+    // tenant-scoping.middleware.ts's fail-closed check. Confirmed via isolated repro: the bare
+    // arrow-returning-a-promise form fails; wrapping the same call in `await` inside an `async`
+    // callback fixes it.
     await tenantContextStorage.run({ companyId }, async () =>
-      prisma.invite.create({
+      await prisma.invite.create({
         data: {
           companyId,
           restaurantId,
@@ -135,9 +143,9 @@ describe('cross-restaurant-isolation (e2e)', () => {
         .expect(404);
 
       // Verify original value unchanged
-      const staff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: staffAId } }),
-      );
+      const staff = await runWithTenantContext({ companyId: owner.companyId }, async () => {
+        return await prisma.staff.findUnique({ where: { id: staffAId } });
+      });
       expect(staff?.name).toBe('Staff A');
     });
 
@@ -155,8 +163,8 @@ describe('cross-restaurant-isolation (e2e)', () => {
         .expect(404);
 
       // Verify staff still exists and not deleted
-      const staff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: staffAId } }),
+      const staff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: staffAId } }),
       );
       expect(staff?.isDeleted).toBe(false);
     });
@@ -329,11 +337,11 @@ describe('cross-restaurant-isolation (e2e)', () => {
       expect(staff1.body.id).not.toBe(staff2.body.id);
 
       // Both staff exist with same PIN
-      const s1 = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: staff1.body.id } }),
+      const s1 = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: staff1.body.id } }),
       );
-      const s2 = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: staff2.body.id } }),
+      const s2 = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: staff2.body.id } }),
       );
 
       expect(s1).not.toBeNull();

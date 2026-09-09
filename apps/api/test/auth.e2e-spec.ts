@@ -29,7 +29,19 @@ describe('auth (e2e)', () => {
 
       expect(res.body.accessToken).toBeDefined();
       expect(res.body.passwordHash).toBeUndefined();
-      expect(res.body.user).toBeUndefined(); // AuthTokensResponseDto default-denies everything but tokens
+      // AuthTokensResponseDto default-denies everything but the fields it explicitly @Expose()s.
+      // `user` (via UserResponseDto) is an intentional, adopted part of the contract — frontend
+      // AuthContext hydration in web-admin/web-platform reads response.user directly — so assert
+      // its shape rather than its absence: safe fields present, passwordHash never leaked.
+      expect(res.body.user).toBeDefined();
+      expect(res.body.user.passwordHash).toBeUndefined();
+      expect(res.body.user).toEqual({
+        id: expect.any(String),
+        email: signupBody.email,
+        createdAt: expect.any(String),
+        emailVerifiedAt: null,
+        isPlatformAdmin: false,
+      });
 
       const user = await prisma.user.findUnique({ where: { email: signupBody.email } });
       expect(user).not.toBeNull();

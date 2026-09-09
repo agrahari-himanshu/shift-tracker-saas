@@ -81,8 +81,8 @@ describe('staff-crud (e2e)', () => {
       expect(res.body.pin).toBeUndefined();
 
       // Verify hash was stored and differs from plaintext
-      const staff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: res.body.id } }),
+      const staff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: res.body.id } }),
       );
       expect(staff?.pinHash).toBeDefined();
       expect(staff?.pinHash).not.toBe(plainPin);
@@ -123,11 +123,11 @@ describe('staff-crud (e2e)', () => {
         .send({ name: 'Staff 2', pin: plainPin })
         .expect(201);
 
-      const staff1 = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: res1.body.id } }),
+      const staff1 = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: res1.body.id } }),
       );
-      const staff2 = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: res2.body.id } }),
+      const staff2 = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: res2.body.id } }),
       );
 
       // Same PIN but different hashes (bcrypt randomness)
@@ -163,8 +163,8 @@ describe('staff-crud (e2e)', () => {
 
       expect(res.body.weeklyHourCap).toBeNull();
 
-      const staff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: res.body.id } }),
+      const staff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: res.body.id } }),
       );
       expect(staff?.weeklyHourCap).toBeNull();
     });
@@ -254,8 +254,8 @@ describe('staff-crud (e2e)', () => {
         })
         .expect(201);
 
-      const originalStaff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: createRes.body.id } }),
+      const originalStaff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: createRes.body.id } }),
       );
 
       const newPin = '5678';
@@ -273,8 +273,8 @@ describe('staff-crud (e2e)', () => {
       expect(updateRes.body.weeklyHourCap).toBe(45);
       expect(updateRes.body.pinHash).toBeUndefined();
 
-      const updatedStaff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: createRes.body.id } }),
+      const updatedStaff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: createRes.body.id } }),
       );
 
       // Verify PIN was re-hashed (new hash differs from original)
@@ -308,8 +308,8 @@ describe('staff-crud (e2e)', () => {
         .expect(404);
 
       // Verify original name unchanged
-      const staff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: createRes.body.id } }),
+      const staff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: createRes.body.id } }),
       );
       expect(staff?.name).toBe('John Doe');
     });
@@ -335,8 +335,8 @@ describe('staff-crud (e2e)', () => {
         .expect(204);
 
       // Verify soft-deleted
-      const staff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: createRes.body.id } }),
+      const staff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: createRes.body.id } }),
       );
       expect(staff?.isDeleted).toBe(true);
     });
@@ -361,8 +361,8 @@ describe('staff-crud (e2e)', () => {
         .expect(404);
 
       // Verify staff still exists and not deleted
-      const staff = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.staff.findUnique({ where: { id: createRes.body.id } }),
+      const staff = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.staff.findUnique({ where: { id: createRes.body.id } }),
       );
       expect(staff?.isDeleted).toBe(false);
     });

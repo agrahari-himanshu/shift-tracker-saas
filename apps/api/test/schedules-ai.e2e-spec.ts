@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import bcrypt from 'bcrypt';
 import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { tenantContextStorage } from '../src/common/tenant/tenant-context';
@@ -64,12 +65,33 @@ describe('schedules-ai (e2e)', () => {
     return res.body.id as string;
   }
 
-  async function enableAiScheduling(companyId: string, userId: string) {
-    await tenantContextStorage.run({ companyId }, async () => {
-      return await prisma.companyFeatureFlag.create({
-        data: { companyId, featureKey: 'AI_SCHEDULING', enabled: true, updatedByUserId: userId },
-      });
+  /**
+   * `CompanyFeatureFlag` is RLS-protected and `PUT /platform/companies/:id/feature-flags/:key`
+   * is the ONLY write path for it (TDD §7.2/§15's structural check) — a direct
+   * `prisma.companyFeatureFlag.create(...)` inside a manually-constructed
+   * `tenantContextStorage.run(...)` block bypasses the real Express-middleware-established
+   * request context the RLS session-context extension's `$transaction` batching needs, and
+   * throws "no companyId in request context". Go through the real authenticated
+   * platform-admin endpoint instead, mirroring `feature-flags-gate.e2e-spec.ts`'s
+   * `loginAsAdmin` pattern. `User` is not RLS-protected, so creating the admin directly via
+   * Prisma (no request context needed) is fine.
+   */
+  async function enableAiScheduling(companyId: string) {
+    const adminEmail = `platform-admin-${companyId}@example.com`;
+    const passwordHash = await bcrypt.hash('admin-password-1', 12);
+    await prisma.user.create({
+      data: { email: adminEmail, passwordHash, isPlatformAdmin: true },
     });
+    const loginRes = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: adminEmail, password: 'admin-password-1' });
+    const adminToken = loginRes.body.accessToken as string;
+
+    await request(app.getHttpServer())
+      .put(`/platform/companies/${companyId}/feature-flags/AI_SCHEDULING`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ enabled: true })
+      .expect(200);
   }
 
   async function waitFor(check: () => Promise<boolean>, timeoutMs = 5000, intervalMs = 100): Promise<void> {
@@ -85,7 +107,7 @@ describe('schedules-ai (e2e)', () => {
     const owner = await signup('owner@example.com', 'Company A');
     const restaurantId = await createRestaurant(owner.accessToken);
     const staffId = await createStaff(owner.accessToken, restaurantId, 'Staffer', '1234');
-    await enableAiScheduling(owner.companyId, owner.userId);
+    await enableAiScheduling(owner.companyId);
 
     const genRes = await request(app.getHttpServer())
       .post(`/restaurants/${restaurantId}/schedules/ai-generate`)
@@ -140,7 +162,7 @@ describe('schedules-ai (e2e)', () => {
   it('rejects staffIds that do not belong to the restaurant (never trusted blindly)', async () => {
     const owner = await signup('owner@example.com', 'Company A');
     const restaurantId = await createRestaurant(owner.accessToken);
-    await enableAiScheduling(owner.companyId, owner.userId);
+    await enableAiScheduling(owner.companyId);
 
     await request(app.getHttpServer())
       .post(`/restaurants/${restaurantId}/schedules/ai-generate`)

@@ -62,7 +62,13 @@ describe('restaurant-crud (e2e)', () => {
       expect(res.body.timezone).toBe('America/New_York');
       expect(res.body.companyId).toBe(owner.companyId);
 
-      const restaurant = await prisma.restaurant.findUnique({ where: { id: res.body.id } });
+      // Restaurant is RLS-protected/tenant-scoped — a direct Prisma call needs the
+      // AsyncLocalStorage companyId context established (same fail-closed rule the real
+      // request path satisfies via TenantContextMiddleware); this test's own verification
+      // read needs the same wrapper as the other cross-tenant verification reads below.
+      const restaurant = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.restaurant.findUnique({ where: { id: res.body.id } }),
+      );
       expect(restaurant).not.toBeNull();
     });
 
@@ -207,8 +213,8 @@ describe('restaurant-crud (e2e)', () => {
         .expect(404);
 
       // Verify original value unchanged
-      const original = await runWithTenantContext({ companyId: ownerA.companyId }, () =>
-        prisma.restaurant.findUnique({ where: { id: resA.body.id } }),
+      const original = await runWithTenantContext({ companyId: ownerA.companyId }, async () =>
+        await prisma.restaurant.findUnique({ where: { id: resA.body.id } }),
       );
       expect(original?.name).toBe('Location A');
     });
@@ -233,8 +239,8 @@ describe('restaurant-crud (e2e)', () => {
         .expect(204);
 
       // Verify soft-deleted
-      const restaurant = await runWithTenantContext({ companyId: owner.companyId }, () =>
-        prisma.restaurant.findUnique({
+      const restaurant = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        await prisma.restaurant.findUnique({
           where: { id: createRes.body.id },
         }),
       );
@@ -261,8 +267,8 @@ describe('restaurant-crud (e2e)', () => {
         .expect(404);
 
       // Verify restaurant still exists and not deleted
-      const restaurant = await runWithTenantContext({ companyId: ownerA.companyId }, () =>
-        prisma.restaurant.findUnique({
+      const restaurant = await runWithTenantContext({ companyId: ownerA.companyId }, async () =>
+        await prisma.restaurant.findUnique({
           where: { id: resA.body.id },
         }),
       );
