@@ -75,3 +75,5 @@ export type { UseCountdownReturn } from './hooks/useCountdown';
 
 export { useElapsedTime } from './hooks/useElapsedTime';
 export type { UseElapsedTimeReturn } from './hooks/useElapsedTime';
+
+export { useDebouncedValue } from './hooks/useDebouncedValue';
