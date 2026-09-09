@@ -1,0 +1,1 @@
+export { PayrollPolicySettingsPage } from './PayrollPolicySettingsPage';

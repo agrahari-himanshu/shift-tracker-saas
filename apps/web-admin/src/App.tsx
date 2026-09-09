@@ -28,6 +28,9 @@ const RestaurantManagementPage = lazy(() =>
 const ScheduleManagementPage = lazy(() =>
   import('@/pages/ScheduleManagementPage').then((m) => ({ default: m.ScheduleManagementPage })),
 );
+const PayrollPolicySettingsPage = lazy(() =>
+  import('@/pages/PayrollPolicySettingsPage').then((m) => ({ default: m.PayrollPolicySettingsPage })),
+);
 
 export function App() {
   return (
@@ -44,6 +47,7 @@ export function App() {
           <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
           <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
           <Route path="/restaurants/:restaurantId/schedule" element={<ScheduleManagementPage />} />
+          <Route path="/companies/:companyId/payroll-policy" element={<PayrollPolicySettingsPage />} />
         </Routes>
       </Suspense>
     </AuthProvider>

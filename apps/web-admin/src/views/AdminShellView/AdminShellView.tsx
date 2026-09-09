@@ -45,6 +45,12 @@ export function AdminShellView({ children }: AdminShellViewProps) {
           href: `/companies/${companyId}/restaurants`,
           isActive: location.pathname === `/companies/${companyId}/restaurants`,
         },
+        {
+          key: 'payroll-policy',
+          label: 'Payroll Policy',
+          href: `/companies/${companyId}/payroll-policy`,
+          isActive: location.pathname === `/companies/${companyId}/payroll-policy`,
+        },
       );
     }
     return items;
