@@ -23,6 +23,9 @@ export type { TextFieldProps } from './components/TextField';
 export { DatePickerInput } from './components/DatePickerInput';
 export type { DatePickerInputProps } from './components/DatePickerInput';
 
+export { TimePicker } from './components/TimePicker';
+export type { TimePickerProps } from './components/TimePicker';
+
 export { Checkbox } from './components/Checkbox';
 export type { CheckboxProps } from './components/Checkbox';
 
