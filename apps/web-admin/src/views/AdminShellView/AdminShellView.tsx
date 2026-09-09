@@ -1,6 +1,6 @@
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router';
-import { AppShell, AppHeader, Button, NavLinkItem } from '@shift-tracker/ui';
+import { AppShell, AppHeader, Button, NavLinkItem, ToastHost } from '@shift-tracker/ui';
 import type { AppHeaderNavItem } from '@shift-tracker/ui';
 import { useAuth } from '../../hooks/useAuth';
 import { VerificationBanner } from '../../components/VerificationBanner';
@@ -81,26 +81,29 @@ export function AdminShellView({ children }: AdminShellViewProps) {
   }, [resendVerificationEmail]);
 
   return (
-    <AppShell
-      header={
-        isAuthenticated ? (
-          <AppHeader
-            title="Shift Tracker"
-            navItems={navItems}
-            renderNavItem={renderNavItem}
-            actions={
-              <Button variant="text" onClick={handleLogout}>
-                Logout
-              </Button>
-            }
-          />
-        ) : undefined
-      }
-    >
-      {isAuthenticated && !isEmailVerified ? (
-        <VerificationBanner isSending={isSending} justSent={justSent} onResend={handleResend} />
-      ) : null}
-      {children}
-    </AppShell>
+    <>
+      <AppShell
+        header={
+          isAuthenticated ? (
+            <AppHeader
+              title="Shift Tracker"
+              navItems={navItems}
+              renderNavItem={renderNavItem}
+              actions={
+                <Button variant="text" onClick={handleLogout}>
+                  Logout
+                </Button>
+              }
+            />
+          ) : undefined
+        }
+      >
+        {isAuthenticated && !isEmailVerified ? (
+          <VerificationBanner isSending={isSending} justSent={justSent} onResend={handleResend} />
+        ) : null}
+        {children}
+      </AppShell>
+      <ToastHost />
+    </>
   );
 }
