@@ -4,13 +4,23 @@ import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import { Logger } from 'nestjs-pino';
+import { REDIS_CLIENT } from '@shift-tracker/cache';
 import { AppModule } from './app.module';
+import { RedisIoAdapter } from './realtime/redis-io.adapter';
+import { DEV_CORS_ORIGINS } from './common/config/cors';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(Logger)); // nestjs-pino replaces Nest's default logger (TDD §14.1)
 
   app.use(cookieParser());
+
+  // TDD §10/§12 — Socket.io's Redis adapter, wired onto this app's existing Redis connection
+  // (see `RedisIoAdapter`'s doc comment) so `RealtimeGateway` emissions reach every socket
+  // regardless of which Nest instance holds the originating WebSocket connection.
+  const redisIoAdapter = new RedisIoAdapter(app, app.get(REDIS_CLIENT));
+  await redisIoAdapter.connectToRedis();
+  app.useWebSocketAdapter(redisIoAdapter);
 
   // Enable validation with strict rules (whitelist and forbid non-whitelisted).
   // forbidNonWhitelisted matters specifically here: a client sending `companyId` in a
@@ -29,7 +39,7 @@ async function bootstrap() {
   // Enable CORS for development
   if (process.env.NODE_ENV !== 'production') {
     app.enableCors({
-      origin: ['http://localhost:3001', 'http://localhost:3002', 'http://localhost:3003', 'http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175'],
+      origin: DEV_CORS_ORIGINS,
       credentials: true,
     });
   }

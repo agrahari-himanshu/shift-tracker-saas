@@ -49,6 +49,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] Add `Staff.weeklyHourCap` validation and display logic
   - [ ] Update audit logging to capture Restaurant/Staff/RestaurantManager changes
   - [ ] Wire `@RequiresFeature()` for device-auth-dependent endpoints if applicable
+  - [x] Wire `staff.updated` real-time event emission on Staff create/update/delete (`RealtimeGateway`, TDD §10 — 2026-09-09)
 
 - [ ] **Frontend Implementation**
   - [ ] Build `StaffCard`, `StaffTable` components (`web-admin`-specific)
@@ -62,7 +63,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] Restaurant CRUD e2e tests
   - [ ] Staff CRUD e2e tests with PIN hashing verification
   - [ ] RestaurantManager assignment e2e tests
-  - [ ] Staff list real-time updates via WebSocket (`staff.updated` event)
+  - [x] Staff list real-time updates via WebSocket (`staff.updated` event) — `RealtimeGateway` built and manually verified (JWT-authenticated connect + broadcast) 2026-09-09; no automated `*.e2e-spec.ts` yet, still open for `qa`
   - [ ] Cross-restaurant staff isolation (tenant scoping)
 
 ---
@@ -85,6 +86,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] Implement device-token verification guard for kiosk punch endpoints
   - [ ] Implement `@RequiresFeature('DEVICE_AUTH_TOKENS')` gate
   - [ ] Update audit logging for device creation/revocation
+  - [x] Wire `device.revoked` real-time event emission on `POST /devices/:id/revoke` (`RealtimeGateway`, TDD §10 — 2026-09-09)
 
 - [ ] **Frontend Implementation (`web-admin`)**
   - [ ] Build `EnrollmentCodeDisplay` component (large-digit code + live countdown)
@@ -126,11 +128,15 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] Implement rate limiting: `throttle:ai-generate:<companyId>` (24h window)
   - [ ] Implement `@RequiresFeature('AI_SCHEDULING')` gate
   - [ ] Update audit logging for shift creation/updates
+  - [x] Wire `shift.published` real-time event emission on manual Shift create/update and AI batch publish (`RealtimeGateway`, TDD §10 — 2026-09-09)
+  - [x] Wire `schedule.ai_job.completed` real-time event emission on every AI job processor **success** path (`RealtimeGateway`, TDD §10 — 2026-09-09)
+  - [ ] Wire `schedule.ai_job.failed` real-time event emission when BullMQ exhausts all 3 retry attempts on the AI job processor (`ai-schedule.processor.ts` `runGenerate`) — product-owner decision 2026-09-09 (TDD §10/§11): reviewer flagged that permanent Gemini-call failure never fires any WS event today, leaving the admin "generating…" UI hanging with no terminal signal; decided this is a distinct new event, not a status field on `schedule.ai_job.completed`. Handed to backend-engineer.
 
 - [ ] **Frontend Implementation (`web-admin`)**
   - [ ] Build `ShiftBlock`, `WeeklyCalendarGrid` components
   - [ ] Build `ShiftManagementView` (pure components + `useShiftManagement` hook)
   - [ ] Implement `useShiftManagement` hook (manual CRUD, AI batch review/publish, WS subscription to `shift.published` + `schedule.ai_job.completed`)
+  - [ ] Add a `schedule.ai_job.failed` WS handler alongside the existing `schedule.ai_job.completed` one in `useShiftManagement` — clear the "generating…" state and show an error toast (TDD §10, product-owner decision 2026-09-09). Handed to frontend-engineer once backend-engineer emits the event.
   - [ ] Add shift manager to admin app
   - [ ] Display draft batches (with "ready to publish" state)
   - [ ] Show `Staff.weeklyHourCap` as advisory constraint during manual scheduling
@@ -142,7 +148,7 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] Rate-limiting enforcement: `throttle:ai-generate` threshold reached
   - [ ] Draft-batch cleanup job (7-day old unpublished shifts soft-deleted, published ones retained)
   - [ ] Feature-flag gate (`AI_SCHEDULING`)
-  - [ ] WebSocket events: `shift.published`, `schedule.ai_job.completed`
+  - [x] WebSocket events: `shift.published`, `schedule.ai_job.completed` — `RealtimeGateway` built and manually verified (JWT-authenticated connect + broadcast) 2026-09-09; no automated `*.e2e-spec.ts` yet, still open for `qa`
   - [ ] Open question resolution: Gemini-response parsing robustness
 
 ---
@@ -173,6 +179,10 @@ Status: Phase 1 Complete ✅ | Phases 2–7 Planned | Billing Phases B0–B4 Pla
   - [ ] Implement `WeeklyHourCapService.getWeekToDatePaidMinutes()`
   - [ ] Update audit logging for `TimeLog` changes + abandoned alerts + auto-closes
   - [ ] Add `TimeLog` to audited-model list
+  - [x] Build the `/realtime` `WebSocketGateway` itself (namespace, room auth, Redis adapter) — was a complete gap (no `@WebSocketGateway` existed anywhere) until 2026-09-09; see `apps/api/src/realtime/`
+  - [x] Wire `timelog.updated` real-time event emission on clock-in/out/break-start/break-end (`RealtimeGateway`, TDD §10 — 2026-09-09)
+  - [x] Wire `timelog.abandoned_alert` real-time event emission on the alert-scan job (`RealtimeGateway`, TDD §10 — 2026-09-09)
+  - [ ] Wire `timelog.weekly_cap_alert` real-time event emission — blocked on the two items above it (`WeeklyHourCapService` doesn't exist yet); not a real-time gap, a pre-existing §8.5 feature gap
 
 - [ ] **Frontend Implementation (`web-admin`)**
   - [ ] Build `TimeLogRow` component (displays `paidMinutes`/`breakMinutes` + tooltip over `adjustmentPolicySnapshot`)

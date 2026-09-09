@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { GenerateAiScheduleRequestDto } from '@shift-tracker/types';
 import { AiScheduleProcessor } from './ai-schedule.processor';
+import { REALTIME_EVENTS } from '../realtime/realtime.events';
 
 @Injectable()
 export class SchedulesAiService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly aiScheduleProcessor: AiScheduleProcessor,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /**
@@ -50,16 +53,26 @@ export class SchedulesAiService {
    * daily cleanup job.
    */
   async publishBatch(companyId: string, restaurantId: string, draftBatchId: string) {
-    const result = await this.prisma.shift.updateMany({
+    // `updateMany` doesn't return the affected rows, but the `shift.published` payload needs
+    // the actual `shiftIds` (TDD §10: thin IDs, not a count) — find-then-update in one
+    // transaction so the id list and the publish are atomic with each other.
+    const toPublish = await this.prisma.shift.findMany({
       where: { companyId, restaurantId, draftBatchId, source: 'AI_GENERATED', publishedAt: null, isDeleted: false },
-      data: { publishedAt: new Date() },
+      select: { id: true },
     });
-    if (result.count === 0) {
+    if (toPublish.length === 0) {
       throw new NotFoundException();
     }
-    // TDD §10's `shift.published` real-time emission is NOT wired here — `RealtimeModule` has
-    // no gateway built yet; same flagged gap as `AiScheduleProcessor.runGenerate`'s
-    // `schedule.ai_job.completed`.
-    return { draftBatchId, publishedCount: result.count };
+    const shiftIds = toPublish.map((s) => s.id);
+
+    await this.prisma.$transaction([
+      this.prisma.shift.updateMany({
+        where: { id: { in: shiftIds } },
+        data: { publishedAt: new Date() },
+      }),
+    ]);
+
+    this.eventEmitter.emit(REALTIME_EVENTS.SHIFT_PUBLISHED, { restaurantId, shiftIds });
+    return { draftBatchId, publishedCount: shiftIds.length };
   }
 }

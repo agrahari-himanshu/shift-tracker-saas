@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CreateShiftRequestDto, UpdateShiftRequestDto } from '@shift-tracker/types';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { REALTIME_EVENTS, type ShiftPublishedPayload } from '../realtime/realtime.events';
 
 /**
  * ShiftsService — TDD §3/§5. Standard restaurant-scoped CRUD for `source=MANUAL` shifts;
@@ -9,7 +11,21 @@ import { PrismaService } from '../common/prisma/prisma.service';
  */
 @Injectable()
 export class ShiftsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
+
+  /**
+   * TDD §10 — `shift.published` fires "AI-generated batch published, or manual shift created/
+   * edited." A `source=MANUAL` shift is published immediately on creation (see `create()`
+   * below), so both `create` and `update` fire this event; `delete` is not one of the trigger
+   * conditions TDD §10's event table names for `shift.published`, so it's deliberately left
+   * unemitted here rather than extending that table on a guess.
+   */
+  private emitShiftPublished(payload: ShiftPublishedPayload): void {
+    this.eventEmitter.emit(REALTIME_EVENTS.SHIFT_PUBLISHED, payload);
+  }
 
   /** TDD §4.3 — cross-tenant access to an existing Shift returns 404, never 403. */
   async getById(shiftId: string) {
@@ -35,7 +51,7 @@ export class ShiftsService {
     this.assertValidRange(startTime, endTime);
     await this.assertStaffBelongsToRestaurant(dto.staffId, restaurantId);
 
-    return this.prisma.shift.create({
+    const shift = await this.prisma.shift.create({
       data: {
         restaurantId,
         companyId,
@@ -46,6 +62,8 @@ export class ShiftsService {
         publishedAt: new Date(), // a manually-created shift is published immediately (§11's draft/publish flow only applies to AI_GENERATED batches)
       },
     });
+    this.emitShiftPublished({ restaurantId, shiftIds: [shift.id] });
+    return shift;
   }
 
   async update(shiftId: string, dto: UpdateShiftRequestDto) {
@@ -59,7 +77,7 @@ export class ShiftsService {
       await this.assertStaffBelongsToRestaurant(dto.staffId, shift.restaurantId);
     }
 
-    return this.prisma.shift.update({
+    const updated = await this.prisma.shift.update({
       where: { id: shiftId },
       data: {
         ...(dto.staffId !== undefined && { staffId: dto.staffId }),
@@ -67,6 +85,8 @@ export class ShiftsService {
         endTime,
       },
     });
+    this.emitShiftPublished({ restaurantId: updated.restaurantId, shiftIds: [updated.id] });
+    return updated;
   }
 
   async delete(shiftId: string) {

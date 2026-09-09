@@ -1,10 +1,16 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Queue, Worker } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { runWithTenantContext } from '../common/tenant/tenant-context';
+import {
+  REALTIME_EVENTS,
+  type ScheduleAiJobCompletedPayload,
+  type ScheduleAiJobFailedPayload,
+} from '../realtime/realtime.events';
 import { GEMINI_SCHEDULE_CLIENT, GeminiScheduleClient } from './gemini-schedule-client';
 import { AI_SCHEDULE_QUEUE, GENERATE_JOB_NAME, AiScheduleJobData } from './ai-schedule.queue';
 
@@ -45,8 +51,29 @@ export class AiScheduleProcessor implements OnModuleInit, OnModuleDestroy {
     @Inject(GEMINI_SCHEDULE_CLIENT) private readonly geminiClient: GeminiScheduleClient,
     private readonly config: ConfigService,
     private readonly logger: PinoLogger,
+    private readonly eventEmitter: EventEmitter2,
   ) {
     this.logger.setContext('AiScheduleProcessor');
+  }
+
+  /**
+   * TDD §10 — `schedule.ai_job.completed` fires "when the BullMQ AI job finishes," regardless
+   * of how many (if any) shifts it produced — the frontend's "generating..." UI is waiting on
+   * job completion itself, not specifically a nonzero result, so every `runGenerate` return
+   * path below fires this exactly once.
+   */
+  private emitJobCompleted(payload: ScheduleAiJobCompletedPayload): void {
+    this.eventEmitter.emit(REALTIME_EVENTS.SCHEDULE_AI_JOB_COMPLETED, payload);
+  }
+
+  /**
+   * TDD §10's 2026-09-09 revision note — `schedule.ai_job.failed` fires exactly once, only when
+   * BullMQ has permanently failed the job (all `attempts` per TDD §11 exhausted), never on an
+   * attempt that will still be retried. See `onModuleInit`'s `worker.on('failed', ...)` handler
+   * for how "permanently failed" is detected.
+   */
+  private emitJobFailed(payload: ScheduleAiJobFailedPayload): void {
+    this.eventEmitter.emit(REALTIME_EVENTS.SCHEDULE_AI_JOB_FAILED, payload);
   }
 
   onModuleInit() {
@@ -67,6 +94,18 @@ export class AiScheduleProcessor implements OnModuleInit, OnModuleDestroy {
       // HTTP request — `POST /restaurants/:id/schedules/ai-generate` already returned `{jobId}`
       // before this runs. BullMQ's own `attempts`/`backoff` (set at enqueue time, §11) retries.
       this.logger.error({ err, jobId: job?.id }, 'ai-schedule generate job failed');
+
+      // BullMQ's Worker `'failed'` event fires on EVERY failed attempt, not only the final one
+      // — `Job#moveToFailed` emits it whether or not the job is about to be retried (it only
+      // decides retry-vs-terminal internally, then still emits `'failed'` either way). By the
+      // time this listener runs, `job.attemptsMade` has already been incremented to reflect the
+      // attempt that just failed, so `job.attemptsMade >= job.opts.attempts` is exactly "this was
+      // the last configured attempt (3, per TDD §11) and BullMQ will not retry it again" — as
+      // opposed to "attempt N of 3 failed, a retry is still coming," which must NOT fire this
+      // event (would spam `schedule.ai_job.failed` once per retry rather than once per job).
+      if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+        this.emitJobFailed({ restaurantId: job.data.restaurantId, jobId: job.data.draftBatchId });
+      }
     });
   }
 
@@ -104,13 +143,17 @@ export class AiScheduleProcessor implements OnModuleInit, OnModuleDestroy {
       const restaurant = await this.prisma.restaurant.findUnique({ where: { id: data.restaurantId } });
       if (!restaurant || restaurant.isDeleted) {
         // Restaurant was deleted between enqueue and processing — nothing left to generate for.
+        this.emitJobCompleted({ restaurantId: data.restaurantId, jobId: data.draftBatchId, shiftCount: 0 });
         return;
       }
 
       const staff = await this.prisma.staff.findMany({
         where: { id: { in: data.constraints.staffIds }, restaurantId: data.restaurantId, isDeleted: false },
       });
-      if (staff.length === 0) return;
+      if (staff.length === 0) {
+        this.emitJobCompleted({ restaurantId: data.restaurantId, jobId: data.draftBatchId, shiftCount: 0 });
+        return;
+      }
 
       const suggestions = await this.geminiClient.generateSchedule({
         weekStartDate: data.weekStartDate,
@@ -125,7 +168,10 @@ export class AiScheduleProcessor implements OnModuleInit, OnModuleDestroy {
       const valid = suggestions.filter(
         (s) => staffIds.has(s.staffId) && !Number.isNaN(new Date(s.startTime).getTime()) && !Number.isNaN(new Date(s.endTime).getTime()),
       );
-      if (valid.length === 0) return;
+      if (valid.length === 0) {
+        this.emitJobCompleted({ restaurantId: data.restaurantId, jobId: data.draftBatchId, shiftCount: 0 });
+        return;
+      }
 
       const created = await this.prisma.$transaction(
         valid.map((s) =>
@@ -153,11 +199,7 @@ export class AiScheduleProcessor implements OnModuleInit, OnModuleDestroy {
         entityId: data.draftBatchId,
         metadata: { shiftIds: created.map((s) => s.id), count: created.length, weekStartDate: data.weekStartDate },
       });
-      // TDD §10's `schedule.ai_job.completed` real-time emission is NOT wired here —
-      // `RealtimeModule` has no gateway built yet (still an empty scaffold), same gap
-      // `AbandonedShiftProcessor` already flagged for its own §10 events. The AuditLog row
-      // above is the durable record; wiring the socket emission is follow-up once `realtime`
-      // exists.
+      this.emitJobCompleted({ restaurantId: data.restaurantId, jobId: data.draftBatchId, shiftCount: created.length });
     });
   }
 }

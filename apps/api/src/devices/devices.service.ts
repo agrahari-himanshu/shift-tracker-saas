@@ -1,6 +1,7 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DEVICE_JWT_SERVICE } from './device-jwt.token';
 import { Prisma } from '@prisma/client';
 import { randomBytes, randomInt, randomUUID, createHash } from 'node:crypto';
@@ -16,6 +17,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { bootstrapLookup } from '../common/prisma/bootstrap-lookup';
 import { tenantContextStorage } from '../common/tenant/tenant-context';
 import { FeatureFlagService } from '../feature-flags/feature-flag.service';
+import { REALTIME_EVENTS } from '../realtime/realtime.events';
 
 const ENROLLMENT_CODE_TTL_MINUTES = 10;
 const ENROLLMENT_CODE_CREATE_RETRIES = 5;
@@ -86,6 +88,7 @@ export class DevicesService {
     @Inject(DEVICE_JWT_SERVICE) private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly featureFlagService: FeatureFlagService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /**
@@ -279,8 +282,12 @@ export class DevicesService {
    * TDD §9/FDD §7.3 step 4 — authenticated (OWNER/MANAGER), tenant-scoped by `companyId`.
    */
   async revokeDevice(companyId: string, deviceId: string) {
-    await this.getById(companyId, deviceId);
-    return this.prisma.device.update({ where: { id: deviceId }, data: { revokedAt: new Date() } });
+    const device = await this.getById(companyId, deviceId);
+    const revoked = await this.prisma.device.update({ where: { id: deviceId }, data: { revokedAt: new Date() } });
+    // TDD §10 — `device.revoked`: "kiosk listens for its own `deviceId` to force a
+    // re-enrollment prompt."
+    this.eventEmitter.emit(REALTIME_EVENTS.DEVICE_REVOKED, { restaurantId: device.restaurantId, deviceId });
+    return revoked;
   }
 
   /**

@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { Queue, Worker } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
@@ -8,6 +9,7 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { runWithTenantContext } from '../common/tenant/tenant-context';
 import { computePaidMinutes } from './payroll-adjustment.calculator';
 import { PayrollPolicyResolver } from './payroll-policy-resolver';
+import { REALTIME_EVENTS } from '../realtime/realtime.events';
 import {
   ABANDONED_SHIFT_QUEUE,
   AbandonedShiftJobData,
@@ -55,6 +57,7 @@ export class AbandonedShiftProcessor implements OnModuleInit, OnModuleDestroy {
     private readonly policyResolver: PayrollPolicyResolver,
     private readonly config: ConfigService,
     private readonly logger: PinoLogger,
+    private readonly eventEmitter: EventEmitter2,
   ) {
     this.logger.setContext('AbandonedShiftProcessor');
   }
@@ -160,12 +163,11 @@ export class AbandonedShiftProcessor implements OnModuleInit, OnModuleDestroy {
               metadata: { staffId: timeLog.staffId, clockInAt: timeLog.clockInAt },
             }),
           ]);
-          // TDD §10's `timelog.abandoned_alert` real-time event to `restaurant:<restaurantId>`
-          // is NOT emitted here — `RealtimeModule` (apps/api/src/realtime/realtime.module.ts)
-          // has no gateway built yet in this codebase (still an empty scaffold). The AuditLog
-          // row above is the durable record that this fired exactly once for this TimeLog
-          // (`abandonedAlertSentAt` guards re-firing across scan runs); wiring the socket
-          // emission is flagged as follow-up once `realtime` exists — see final report.
+          this.eventEmitter.emit(REALTIME_EVENTS.TIMELOG_ABANDONED_ALERT, {
+            restaurantId: timeLog.restaurantId,
+            staffId: timeLog.staffId,
+            timeLogId: timeLog.id,
+          });
         }
       });
     }

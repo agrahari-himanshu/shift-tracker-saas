@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   AlreadyClockedInException,
   BreakStateConflictException,
@@ -11,6 +12,7 @@ import { CorrectTimeLogRequestDto } from '@shift-tracker/types';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { computePaidMinutes } from './payroll-adjustment.calculator';
 import { PayrollPolicyResolver } from './payroll-policy-resolver';
+import { REALTIME_EVENTS, type TimeLogUpdatedPayload } from '../realtime/realtime.events';
 
 /**
  * TimeLogsService — TDD §8 (Payroll Adjustment Engine), §9 (Device Trust), §15.
@@ -26,7 +28,13 @@ export class TimeLogsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly policyResolver: PayrollPolicyResolver,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  /** TDD §10 — `timelog.updated` fires on every clock-in/out/break event. */
+  private emitTimeLogUpdated(payload: TimeLogUpdatedPayload): void {
+    this.eventEmitter.emit(REALTIME_EVENTS.TIMELOG_UPDATED, payload);
+  }
 
   /** TDD §4.3 — cross-tenant access to an existing TimeLog returns 404, never 403. */
   async getById(timeLogId: string) {
@@ -75,7 +83,7 @@ export class TimeLogsService {
     await this.verifyStaffAndPin(staffId, restaurantId, pin);
 
     try {
-      return await this.prisma.timeLog.create({
+      const timeLog = await this.prisma.timeLog.create({
         data: {
           restaurantId,
           companyId,
@@ -84,6 +92,8 @@ export class TimeLogsService {
           clockInAt: new Date(),
         },
       });
+      this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: timeLog.id });
+      return timeLog;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new AlreadyClockedInException();
@@ -98,11 +108,12 @@ export class TimeLogsService {
    * policy verbatim into `adjustmentPolicySnapshot` (not a reference — the policy row is
    * mutable, the snapshot must survive later edits).
    *
-   * NOTE: TDD §8.5's weekly-hour-cap alert and §10's real-time gateway emission are
-   * deliberately NOT wired here — `RealtimeModule` (`apps/api/src/realtime/realtime.module.ts`)
-   * is still an empty scaffold with no gateway built yet in this codebase, so there is nowhere
-   * to emit `timelog.weekly_cap_alert`/`timelog.abandoned_alert` to. This is flagged in the
-   * final report as follow-up work once `realtime` exists, not a silent omission.
+   * NOTE: TDD §8.5's weekly-hour-cap check/alert (`timelog.weekly_cap_alert`) is NOT wired
+   * here — there is no `WeeklyHourCapService` (or any weekly-cap computation at all) anywhere
+   * in this codebase yet to wire an emit onto; that's a pre-existing feature gap in §8.5 itself,
+   * not a real-time-gateway wiring gap, and building the whole weekly-cap computation is out of
+   * scope for "wire the already-designed real-time signal onto an existing write." Flagged in
+   * the final report as follow-up work for whoever implements §8.5, not a silent omission.
    */
   async clockOut(staffId: string, restaurantId: string, companyId: string, pin: string) {
     await this.verifyStaffAndPin(staffId, restaurantId, pin);
@@ -124,7 +135,7 @@ export class TimeLogsService {
       policy,
     });
 
-    return this.prisma.timeLog.update({
+    const updated = await this.prisma.timeLog.update({
       where: { id: openTimeLog.id },
       data: {
         clockOutAt,
@@ -135,6 +146,8 @@ export class TimeLogsService {
         adjustmentPolicySnapshot: policy ? (policy as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
       },
     });
+    this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: updated.id });
+    return updated;
   }
 
   /**
@@ -156,10 +169,12 @@ export class TimeLogsService {
       throw new BreakStateConflictException('A break has already been started for this shift.');
     }
 
-    return this.prisma.timeLog.update({
+    const updated = await this.prisma.timeLog.update({
       where: { id: openTimeLog.id },
       data: { breakStartAt: new Date() },
     });
+    this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: updated.id });
+    return updated;
   }
 
   async breakEnd(staffId: string, restaurantId: string, pin: string) {
@@ -178,10 +193,12 @@ export class TimeLogsService {
       throw new BreakStateConflictException('The break for this shift has already ended.');
     }
 
-    return this.prisma.timeLog.update({
+    const updated = await this.prisma.timeLog.update({
       where: { id: openTimeLog.id },
       data: { breakEndAt: new Date() },
     });
+    this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: updated.id });
+    return updated;
   }
 
   /**

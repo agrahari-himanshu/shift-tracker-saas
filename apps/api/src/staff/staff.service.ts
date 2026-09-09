@@ -1,9 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { Prisma } from '@prisma/client';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { CreateStaffRequestDto, UpdateStaffRequestDto } from '@shift-tracker/types';
+import { REALTIME_EVENTS, type StaffUpdatedPayload } from '../realtime/realtime.events';
 
 /**
  * TDD §6: PIN hashing bcrypt cost factor 8 (deliberately lower than passwords' cost 12
@@ -30,7 +32,18 @@ export class StaffService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogService: AuditLogService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  /**
+   * TDD §10 — `staff.updated` fires on Staff CRUD in that restaurant. Emitted via
+   * `EventEmitter2` (not a direct `RealtimeGateway` call) so this module never has to import
+   * `realtime` — `RealtimeGateway` listens for this same event name (`REALTIME_EVENTS.
+   * STAFF_UPDATED`) and re-broadcasts the identical thin payload to `restaurant:<restaurantId>`.
+   */
+  private emitStaffUpdated(payload: StaffUpdatedPayload): void {
+    this.eventEmitter.emit(REALTIME_EVENTS.STAFF_UPDATED, payload);
+  }
 
   /**
    * TDD §5: Cross-restaurant staff access returns 404, not 403.
@@ -76,6 +89,7 @@ export class StaffService {
         },
       });
 
+      this.emitStaffUpdated({ staffId: staff.id, restaurantId: staff.restaurantId });
       return staff;
     } catch (error: any) {
       // Prisma P2002 is unique constraint violation — PIN already exists for this restaurant
@@ -110,6 +124,7 @@ export class StaffService {
         data: updateData,
       });
 
+      this.emitStaffUpdated({ staffId: updated.id, restaurantId: updated.restaurantId });
       return updated;
     } catch (error: any) {
       // Prisma P2002 is unique constraint violation — new PIN already exists in this restaurant
@@ -131,6 +146,7 @@ export class StaffService {
       data: { isDeleted: true },
     });
 
+    this.emitStaffUpdated({ staffId: staff.id, restaurantId: staff.restaurantId });
     return staff;
   }
 

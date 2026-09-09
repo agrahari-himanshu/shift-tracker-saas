@@ -28,11 +28,15 @@ function makeFeatureFlagStub(enabled = true) {
   return { isEnabled: jest.fn(async () => enabled) };
 }
 
+function makeEventEmitterStub() {
+  return { emit: jest.fn() };
+}
+
 describe('DevicesService.generateEnrollmentCode (TDD §9 step 1)', () => {
   it('creates a 10-minute single-use code scoped to the caller-resolved company/restaurant', async () => {
     const create = jest.fn(async ({ data }: any) => ({ id: 'code-1', ...data }));
     const prisma = { deviceEnrollmentCode: { create } };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     const before = Date.now();
     const result = await service.generateEnrollmentCode('company-1', 'restaurant-1');
@@ -58,7 +62,7 @@ describe('DevicesService.generateEnrollmentCode (TDD §9 step 1)', () => {
       return { id: 'code-2', ...data };
     });
     const prisma = { deviceEnrollmentCode: { create } };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     const result = await service.generateEnrollmentCode('company-1', 'restaurant-1');
     expect(create).toHaveBeenCalledTimes(2);
@@ -96,28 +100,28 @@ describe('DevicesService.redeemEnrollmentCode (TDD §9 step 2, FDD §7.3)', () =
 
   it('throws EnrollmentCodeInvalidException when no code matches', async () => {
     const prisma = makePrismaStub({ row: null });
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.redeemEnrollmentCode('000000')).rejects.toThrow(EnrollmentCodeInvalidException);
   });
 
   it('throws EnrollmentCodeAlreadyConsumedException when the pre-check finds consumedAt already set', async () => {
     const prisma = makePrismaStub({ row: { ...activeUnconsumedRow, consumedAt: new Date() } });
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.redeemEnrollmentCode('123456')).rejects.toThrow(EnrollmentCodeAlreadyConsumedException);
   });
 
   it('throws EnrollmentCodeExpiredException for a real but expired code', async () => {
     const prisma = makePrismaStub({ row: { ...activeUnconsumedRow, expiresAt: new Date(Date.now() - 1000) } });
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.redeemEnrollmentCode('123456')).rejects.toThrow(EnrollmentCodeExpiredException);
   });
 
   it('throws CompanySuspendedException for a code belonging to a suspended company', async () => {
     const prisma = makePrismaStub({ row: activeUnconsumedRow, companyStatus: 'SUSPENDED' });
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.redeemEnrollmentCode('123456')).rejects.toThrow(CompanySuspendedException);
   });
@@ -125,7 +129,7 @@ describe('DevicesService.redeemEnrollmentCode (TDD §9 step 2, FDD §7.3)', () =
   it('throws (403) when DEVICE_AUTH_TOKENS is not enabled for the code’s company — via FeatureFlagService, never inline', async () => {
     const prisma = makePrismaStub({ row: activeUnconsumedRow });
     const featureFlags = makeFeatureFlagStub(false);
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, featureFlags as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, featureFlags as any, makeEventEmitterStub() as any);
 
     await expect(service.redeemEnrollmentCode('123456')).rejects.toThrow(ForbiddenException);
     expect(featureFlags.isEnabled).toHaveBeenCalledWith('company-1', 'DEVICE_AUTH_TOKENS');
@@ -133,7 +137,7 @@ describe('DevicesService.redeemEnrollmentCode (TDD §9 step 2, FDD §7.3)', () =
 
   it('throws EnrollmentCodeAlreadyConsumedException when the optimistic UPDATE affects zero rows (lost the race)', async () => {
     const prisma = makePrismaStub({ row: activeUnconsumedRow, updatedRows: 0 });
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.redeemEnrollmentCode('123456')).rejects.toThrow(EnrollmentCodeAlreadyConsumedException);
   });
@@ -141,7 +145,7 @@ describe('DevicesService.redeemEnrollmentCode (TDD §9 step 2, FDD §7.3)', () =
   it('creates a Device, consumes the code, and returns a signed device token on success', async () => {
     const prisma = makePrismaStub({ row: activeUnconsumedRow });
     const jwt = makeJwtStub();
-    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     const result = await service.redeemEnrollmentCode('123456');
 
@@ -160,7 +164,7 @@ describe('DevicesService.verifyDeviceToken (TDD §9/FDD §7.3 step 4)', () => {
   it('throws InvalidDeviceTokenException for a token that fails signature verification', async () => {
     const prisma = { $queryRaw: jest.fn() };
     const jwt = { verify: jest.fn(() => { throw new Error('bad sig'); }) };
-    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.verifyDeviceToken('garbage')).rejects.toThrow(InvalidDeviceTokenException);
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
@@ -169,7 +173,7 @@ describe('DevicesService.verifyDeviceToken (TDD §9/FDD §7.3 step 4)', () => {
   it('throws InvalidDeviceTokenException when the signature is valid but no matching Device row exists', async () => {
     const prisma = { $queryRaw: jest.fn(async () => []) };
     const jwt = { verify: jest.fn(() => ({ deviceId: 'd1', restaurantId: 'r1', jti: 'jti-1' })) };
-    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.verifyDeviceToken('tok')).rejects.toThrow(InvalidDeviceTokenException);
   });
@@ -181,7 +185,7 @@ describe('DevicesService.verifyDeviceToken (TDD §9/FDD §7.3 step 4)', () => {
       ]),
     };
     const jwt = { verify: jest.fn(() => ({ deviceId: 'd1', restaurantId: 'r1', jti: 'jti-1' })) };
-    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.verifyDeviceToken('tok')).rejects.toThrow(DeviceRevokedException);
   });
@@ -193,7 +197,7 @@ describe('DevicesService.verifyDeviceToken (TDD §9/FDD §7.3 step 4)', () => {
       ]),
     };
     const jwt = { verify: jest.fn(() => ({ deviceId: 'd1', restaurantId: 'r1', jti: 'jti-OLD' })) };
-    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.verifyDeviceToken('tok')).rejects.toThrow(InvalidDeviceTokenException);
   });
@@ -205,7 +209,7 @@ describe('DevicesService.verifyDeviceToken (TDD §9/FDD §7.3 step 4)', () => {
       ]),
     };
     const jwt = { verify: jest.fn(() => ({ deviceId: 'd1', restaurantId: 'r1', jti: 'jti-1' })) };
-    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.verifyDeviceToken('tok')).resolves.toEqual({ id: 'd1', restaurantId: 'r1', companyId: 'c1' });
   });
@@ -219,7 +223,7 @@ describe('DevicesService.revokeDevice (TDD §9/FDD §7.3 step 4 — symmetric re
         update: jest.fn(),
       },
     };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.revokeDevice('company-1', 'd1')).rejects.toThrow(NotFoundException);
     expect(prisma.device.update).not.toHaveBeenCalled();
@@ -227,7 +231,7 @@ describe('DevicesService.revokeDevice (TDD §9/FDD §7.3 step 4 — symmetric re
 
   it('404s for a device id that does not exist at all', async () => {
     const prisma = { device: { findUnique: jest.fn(async () => null), update: jest.fn() } };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.revokeDevice('company-1', 'missing')).rejects.toThrow(NotFoundException);
   });
@@ -240,7 +244,7 @@ describe('DevicesService.revokeDevice (TDD §9/FDD §7.3 step 4 — symmetric re
         update: jest.fn(async () => ({ id: 'd1', companyId: 'company-1', revokedAt })),
       },
     };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     const result = await service.revokeDevice('company-1', 'd1');
     expect(result.revokedAt).toBe(revokedAt);
@@ -251,14 +255,14 @@ describe('DevicesService.revokeDevice (TDD §9/FDD §7.3 step 4 — symmetric re
 describe('DevicesService.getById (shared lookup for revoke + restaurant-scoped access checks)', () => {
   it('404s (not 403) for a device belonging to another company (disclosure rule)', async () => {
     const prisma = { device: { findUnique: jest.fn(async () => ({ id: 'd1', companyId: 'other-company' })) } };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.getById('company-1', 'd1')).rejects.toThrow(NotFoundException);
   });
 
   it('404s for a device id that does not exist at all', async () => {
     const prisma = { device: { findUnique: jest.fn(async () => null) } };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.getById('company-1', 'missing')).rejects.toThrow(NotFoundException);
   });
@@ -266,7 +270,7 @@ describe('DevicesService.getById (shared lookup for revoke + restaurant-scoped a
   it('returns the device row (including restaurantId) for a same-company device', async () => {
     const device = { id: 'd1', companyId: 'company-1', restaurantId: 'restaurant-1' };
     const prisma = { device: { findUnique: jest.fn(async () => device) } };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.getById('company-1', 'd1')).resolves.toEqual(device);
   });
@@ -276,7 +280,7 @@ describe('DevicesService.listByRestaurant', () => {
   it('lists devices scoped to the given restaurant, newest first', async () => {
     const findMany = jest.fn(async () => [{ id: 'd2' }, { id: 'd1' }]);
     const prisma = { device: { findMany } };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     const result = await service.listByRestaurant('restaurant-1');
 
@@ -293,7 +297,7 @@ describe('DevicesService.mintDeviceToken', () => {
       ]),
     };
     const jwt = makeJwtStub();
-    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, jwt as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     const token = await service.mintDeviceToken('d1');
     expect(token).toMatch(/^signed:/);
@@ -302,7 +306,7 @@ describe('DevicesService.mintDeviceToken', () => {
 
   it('throws InvalidDeviceTokenException for an unknown device id', async () => {
     const prisma = { $queryRaw: jest.fn(async () => []) };
-    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any);
+    const service = new DevicesService(prisma as any, makeJwtStub() as any, makeConfigStub() as any, makeFeatureFlagStub() as any, makeEventEmitterStub() as any);
 
     await expect(service.mintDeviceToken('missing')).rejects.toThrow(InvalidDeviceTokenException);
   });

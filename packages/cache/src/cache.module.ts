@@ -19,6 +19,12 @@ import { RateLimitCacheService } from './rate-limit-cache/rate-limit-cache.servi
     FeatureFlagCacheService,
     RateLimitCacheService,
   ],
-  exports: [RedisService, FeatureFlagCacheService, RateLimitCacheService],
+  // REDIS_CLIENT itself is exported (in addition to the wrapper services above) so a consumer
+  // that needs the raw ioredis connection for something the RedisService wrapper doesn't cover
+  // (e.g. the realtime module's @socket.io/redis-adapter, which needs its own pub/sub
+  // `duplicate()`d connections) can reuse this app's single Redis connection/config instead of
+  // opening a second one (TDD §10/§12 — "this project already uses Redis... wire the existing
+  // Redis connection/config, don't invent a new one").
+  exports: [REDIS_CLIENT, RedisService, FeatureFlagCacheService, RateLimitCacheService],
 })
 export class CacheModule {}
