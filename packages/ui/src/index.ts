@@ -70,6 +70,9 @@ export { ToastHost } from './components/ToastHost';
 export { EmptyState } from './components/EmptyState';
 export type { EmptyStateProps } from './components/EmptyState';
 
+export { StatTile } from './components/StatTile';
+export type { StatTileProps } from './components/StatTile';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';

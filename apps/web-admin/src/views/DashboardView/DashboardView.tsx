@@ -26,6 +26,10 @@ export function DashboardView() {
     if (companyId) navigate(`/companies/${companyId}/restaurants`);
   }, [companyId, navigate]);
 
+  const goToReports = useCallback(() => {
+    if (companyId) navigate(`/companies/${companyId}/reports/dashboard`);
+  }, [companyId, navigate]);
+
   const cards = useMemo(
     () =>
       companyId
@@ -42,9 +46,15 @@ export function DashboardView() {
               description: 'Add restaurants and manage their staff and devices.',
               onNavigate: goToRestaurants,
             },
+            {
+              key: 'reports',
+              title: 'Reports',
+              description: 'View open shift/time-log counters and export payroll reports.',
+              onNavigate: goToReports,
+            },
           ]
         : [],
-    [companyId, goToTeam, goToRestaurants],
+    [companyId, goToTeam, goToRestaurants, goToReports],
   );
 
   return (

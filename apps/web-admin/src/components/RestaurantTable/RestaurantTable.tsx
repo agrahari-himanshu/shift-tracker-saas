@@ -10,6 +10,7 @@ export interface RestaurantTableProps {
   onDelete: (id: string) => void;
   onSchedule: (id: string) => void;
   onStaff: (id: string) => void;
+  onPayrollReport: (id: string) => void;
 }
 
 /**
@@ -24,6 +25,7 @@ export const RestaurantTable = memo(function RestaurantTable({
   onDelete,
   onSchedule,
   onStaff,
+  onPayrollReport,
 }: RestaurantTableProps) {
   const columns: DataTableColumn<RestaurantResponseDto>[] = [
     { key: 'name', label: 'Name' },
@@ -44,6 +46,9 @@ export const RestaurantTable = memo(function RestaurantTable({
           </Button>
           <Button variant="text" onClick={() => onSchedule(restaurant.id)}>
             Schedule
+          </Button>
+          <Button variant="text" onClick={() => onPayrollReport(restaurant.id)}>
+            Payroll report
           </Button>
           <Button variant="text" onClick={() => onEdit(restaurant.id)}>
             Edit

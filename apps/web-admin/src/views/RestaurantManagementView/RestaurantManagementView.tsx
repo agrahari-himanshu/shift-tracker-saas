@@ -78,6 +78,13 @@ export function RestaurantManagementView() {
     [navigate],
   );
 
+  const handlePayrollReport = useCallback(
+    (id: string) => {
+      navigate(`/restaurants/${id}/reports/payroll`);
+    },
+    [navigate],
+  );
+
   return (
     <Root>
       <Header>
@@ -94,6 +101,7 @@ export function RestaurantManagementView() {
         onDelete={handleDelete}
         onSchedule={handleSchedule}
         onStaff={handleStaff}
+        onPayrollReport={handlePayrollReport}
       />
 
       <Dialog open={formDialog.isOpen} onClose={formDialog.close}>

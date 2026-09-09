@@ -32,6 +32,12 @@ const ScheduleManagementPage = lazy(() =>
 const PayrollPolicySettingsPage = lazy(() =>
   import('@/pages/PayrollPolicySettingsPage').then((m) => ({ default: m.PayrollPolicySettingsPage })),
 );
+const PayrollReportPage = lazy(() =>
+  import('@/pages/PayrollReportPage').then((m) => ({ default: m.PayrollReportPage })),
+);
+const DashboardSummaryPage = lazy(() =>
+  import('@/pages/DashboardSummaryPage').then((m) => ({ default: m.DashboardSummaryPage })),
+);
 
 /**
  * Runs the one-time silent-refresh bootstrap (`useAuth().bootstrap`) before
@@ -70,6 +76,8 @@ export function App() {
             <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
             <Route path="/restaurants/:restaurantId/schedule" element={<ScheduleManagementPage />} />
             <Route path="/companies/:companyId/payroll-policy" element={<PayrollPolicySettingsPage />} />
+            <Route path="/restaurants/:restaurantId/reports/payroll" element={<PayrollReportPage />} />
+            <Route path="/companies/:companyId/reports/dashboard" element={<DashboardSummaryPage />} />
           </Routes>
         </Suspense>
       </AuthBootstrap>
