@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PayrollPolicyResponseDto, UpsertPayrollPolicyRequestDto } from '@shift-tracker/types';
+import { ApiError } from '@shift-tracker/api-client';
 import { payrollPolicyService } from '../services/payrollPolicyService';
 
 /**
@@ -21,6 +22,15 @@ export function usePayrollPolicy(scope: 'COMPANY' | 'RESTAURANT', companyId: str
           ? await payrollPolicyService.getCompanyPolicy(companyId)
           : await payrollPolicyService.getRestaurantPolicy(restaurantId as string);
       setPolicy(result);
+    } catch (err) {
+      // 404 is the backend's documented signal for "no policy configured yet
+      // at this scope" (payroll-policies.service.ts) — fall back to the
+      // form's defaults instead of leaving a stale policy from another scope.
+      if (err instanceof ApiError && err.status === 404) {
+        setPolicy(null);
+      } else {
+        throw err;
+      }
     } finally {
       setIsLoading(false);
     }

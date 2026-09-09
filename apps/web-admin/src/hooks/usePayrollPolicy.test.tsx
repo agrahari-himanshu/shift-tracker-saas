@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import type { PayrollPolicyResponseDto } from '@shift-tracker/types';
+import { ApiError } from '@shift-tracker/api-client';
 import { usePayrollPolicy } from './usePayrollPolicy';
 import { payrollPolicyService } from '../services/payrollPolicyService';
 
@@ -65,6 +66,24 @@ describe('usePayrollPolicy', () => {
       autoDeductBreakMinutes: 30,
     });
     expect(payrollPolicyService.getCompanyPolicy).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to null (form defaults) when the scope has no policy configured (404)', async () => {
+    vi.mocked(payrollPolicyService.getRestaurantPolicy).mockRejectedValue(new ApiError('Not Found', 404));
+    const { result } = renderHook(() => usePayrollPolicy('RESTAURANT', 'company-1', 'rest-1'));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.policy).toBeNull();
+  });
+
+  it('does not swallow non-404 errors on an explicit refetch call', async () => {
+    vi.mocked(payrollPolicyService.getCompanyPolicy).mockResolvedValueOnce(policy);
+    const { result } = renderHook(() => usePayrollPolicy('COMPANY', 'company-1', null));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    vi.mocked(payrollPolicyService.getCompanyPolicy).mockRejectedValueOnce(new ApiError('Server error', 500));
+    await act(async () => {
+      await expect(result.current.refetch()).rejects.toThrow('Server error');
+    });
   });
 
   it('refetches when scope or restaurantId changes', async () => {
