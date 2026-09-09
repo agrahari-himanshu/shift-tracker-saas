@@ -55,6 +55,9 @@ export type { TooltipProps } from './components/Tooltip';
 
 export { ToastHost } from './components/ToastHost';
 
+export { EmptyState } from './components/EmptyState';
+export type { EmptyStateProps } from './components/EmptyState';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
