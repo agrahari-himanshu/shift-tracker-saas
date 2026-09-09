@@ -2,7 +2,6 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
-import { runWithTenantContext } from '../src/common/tenant/tenant-context';
 
 /**
  * TDD §4.1/§15 — Company A's JWT must never read/write Company B's Company/CompanyMembership
@@ -110,24 +109,25 @@ describe('tenant-isolation (e2e)', () => {
     const a = await signup('a5@example.com', 'CompanyA5');
     const b = await signup('b5@example.com', 'CompanyB5');
 
-    // Create a restaurant in Company B
-    const restaurantB = await runWithTenantContext({ companyId: b.companyId }, () =>
-      prisma.restaurant.create({
-        data: {
-          companyId: b.companyId,
-          name: 'RestaurantB',
-          address: '123 Main St',
-          timezone: 'America/New_York',
-        },
-      }),
-    );
+    // Create a restaurant in Company B via the real endpoint (not a direct Prisma call inside
+    // a manually-constructed tenant context — that bypasses the middleware/extension chain
+    // that propagates companyId into Postgres's RLS session variable; see the identical fix
+    // applied to feature-flags-gate.e2e-spec.ts).
+    const restaurantBRes = await request(app.getHttpServer())
+      .post('/restaurants')
+      .set('Authorization', `Bearer ${b.accessToken}`)
+      .send({ name: 'RestaurantB', address: '123 Main St', timezone: 'America/New_York' })
+      .expect(201);
+    const restaurantB = restaurantBRes.body;
 
     // Attempt to read Company B's restaurant while in Company A's context.
     // With RLS enforced, this should return no rows even though the restaurant exists.
     await expect(
       prisma.$transaction(async (tx) => {
         // Set context to Company A
-        await tx.$executeRaw`SET LOCAL app.current_company_id = ${a.companyId}::uuid`;
+        // SET/SET LOCAL don't accept bind parameters in Postgres — set_config() is the
+        // parameterized equivalent (same as rls-session-context.extension.ts uses).
+        await tx.$executeRaw`SELECT set_config('app.current_company_id', ${a.companyId}, true)`;
         // Try to read Company B's restaurant directly
         const result = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "Restaurant" WHERE id = ${restaurantB.id}
@@ -141,21 +141,17 @@ describe('tenant-isolation (e2e)', () => {
     // Create two restaurants in Company A
     const a = await signup('a6@example.com', 'CompanyA6');
 
-    const restaurant = await runWithTenantContext({ companyId: a.companyId }, () =>
-      prisma.restaurant.create({
-        data: {
-          companyId: a.companyId,
-          name: 'RestaurantA',
-          address: '456 Oak Ave',
-          timezone: 'America/Los_Angeles',
-        },
-      }),
-    );
+    const restaurantRes = await request(app.getHttpServer())
+      .post('/restaurants')
+      .set('Authorization', `Bearer ${a.accessToken}`)
+      .send({ name: 'RestaurantA', address: '456 Oak Ave', timezone: 'America/Los_Angeles' })
+      .expect(201);
+    const restaurant = restaurantRes.body;
 
     // Read Company A's restaurant while in Company A's context.
     // With RLS enforced, this should succeed.
     const result = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SET LOCAL app.current_company_id = ${a.companyId}::uuid`;
+      await tx.$executeRaw`SELECT set_config('app.current_company_id', ${a.companyId}, true)`;
       return await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM "Restaurant" WHERE id = ${restaurant.id}
       `;
