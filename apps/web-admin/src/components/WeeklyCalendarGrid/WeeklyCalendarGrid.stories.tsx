@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
+import type { ShiftResponseDto } from '@shift-tracker/types';
 import { WeeklyCalendarGrid } from './WeeklyCalendarGrid';
 
 const meta: Meta<typeof WeeklyCalendarGrid> = {
@@ -37,7 +38,7 @@ export const SingleShift: Story = {
         source: 'MANUAL' as const,
         ...baseShift,
       },
-    ],
+    ] as unknown as ShiftResponseDto[],
     onSlotClick: () => {},
     onShiftClick: () => {},
   },
@@ -80,7 +81,7 @@ export const MultipleShifts: Story = {
         source: 'MANUAL' as const,
         ...baseShift,
       },
-    ],
+    ] as unknown as ShiftResponseDto[],
     onSlotClick: () => {},
     onShiftClick: () => {},
   },
@@ -119,7 +120,7 @@ export const WithClickHandlers: Story = {
         source: 'MANUAL' as const,
         ...baseShift,
       },
-    ],
+    ] as unknown as ShiftResponseDto[],
     onSlotClick: (staffId: string, date: string) => alert(`Slot clicked: ${staffId} on ${date}`),
     onShiftClick: (shiftId: string) => alert(`Shift clicked: ${shiftId}`),
   },

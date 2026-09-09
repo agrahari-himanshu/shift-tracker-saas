@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
+import type { PayrollPolicyResponseDto } from '@shift-tracker/types';
 import { usePayrollPolicy } from './usePayrollPolicy';
 import { payrollPolicyService } from '../services/payrollPolicyService';
 
@@ -24,7 +25,7 @@ const policy = {
   autoDeductBreakThresholdMinutes: 360,
   createdAt: '2026-09-01T00:00:00.000Z',
   updatedAt: '2026-09-01T00:00:00.000Z',
-};
+} as unknown as PayrollPolicyResponseDto;
 
 describe('usePayrollPolicy', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -70,8 +71,9 @@ describe('usePayrollPolicy', () => {
     vi.mocked(payrollPolicyService.getCompanyPolicy).mockResolvedValue(policy);
     vi.mocked(payrollPolicyService.getRestaurantPolicy).mockResolvedValue({ ...policy, scope: 'RESTAURANT' });
     const { result, rerender } = renderHook(
-      ({ scope, restaurantId }) => usePayrollPolicy(scope, 'company-1', restaurantId),
-      { initialProps: { scope: 'COMPANY' as const, restaurantId: null as string | null } },
+      ({ scope, restaurantId }: { scope: 'COMPANY' | 'RESTAURANT'; restaurantId: string | null }) =>
+        usePayrollPolicy(scope, 'company-1', restaurantId),
+      { initialProps: { scope: 'COMPANY', restaurantId: null } },
     );
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     rerender({ scope: 'RESTAURANT', restaurantId: 'rest-1' });

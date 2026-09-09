@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
+import type { ShiftResponseDto } from '@shift-tracker/types';
 import { ShiftBlock } from './ShiftBlock';
 
 const meta: Meta<typeof ShiftBlock> = {
@@ -27,7 +28,7 @@ export const Manual: Story = {
       startTime: '2026-09-14T09:00:00.000Z',
       endTime: '2026-09-14T17:00:00.000Z',
       source: 'MANUAL' as const,
-    },
+    } as unknown as ShiftResponseDto,
     staffName: 'Alex Rivera',
   },
 };
@@ -39,7 +40,7 @@ export const AIGenerated: Story = {
       startTime: '2026-09-15T10:00:00.000Z',
       endTime: '2026-09-15T18:00:00.000Z',
       source: 'AI_GENERATED' as const,
-    },
+    } as unknown as ShiftResponseDto,
     staffName: 'Jordan Smith',
   },
 };
@@ -51,7 +52,7 @@ export const WithClickHandler: Story = {
       startTime: '2026-09-16T08:00:00.000Z',
       endTime: '2026-09-16T16:00:00.000Z',
       source: 'MANUAL' as const,
-    },
+    } as unknown as ShiftResponseDto,
     staffName: 'Casey Johnson',
     onClick: () => alert('Shift clicked!'),
   },

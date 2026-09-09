@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
+import type { ShiftResponseDto } from '@shift-tracker/types';
 import { WeeklyCalendarGrid } from './WeeklyCalendarGrid';
 import { getDaysOfWeek } from './dateUtils';
 
@@ -22,7 +23,7 @@ const shift = {
   publishedAt: '2026-09-01T00:00:00.000Z',
   createdAt: '2026-09-01T00:00:00.000Z',
   updatedAt: '2026-09-01T00:00:00.000Z',
-};
+} as unknown as ShiftResponseDto;
 
 describe('getDaysOfWeek', () => {
   it('returns 7 consecutive ISO dates starting from weekStartDate', () => {

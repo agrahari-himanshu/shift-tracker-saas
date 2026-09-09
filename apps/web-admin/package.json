@@ -27,6 +27,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.16.0",
+    "@storybook/react": "8.6.18",
+    "@storybook/test": "8.6.18",
     "@testing-library/jest-dom": "^6",
     "@testing-library/react": "^16",
     "@testing-library/user-event": "^14",
