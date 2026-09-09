@@ -4,7 +4,7 @@ import { Stack } from '@mui/material';
 export const Fields = styled(Stack)(({ theme }) => ({
   gap: theme.spacing(2),
   paddingTop: theme.spacing(1),
-  minWidth: 360,
+  minWidth: theme.spacing(45),
 }));
 
 export const Actions = styled(Stack)(({ theme }) => ({
