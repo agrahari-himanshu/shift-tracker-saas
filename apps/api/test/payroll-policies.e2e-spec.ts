@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
+import { runWithTenantContext } from '../src/common/tenant/tenant-context';
 
 /**
  * TDD §8.2/§5/§15 — `payroll-policies` module: CRUD/settings for `PayrollAdjustmentPolicy`
@@ -103,7 +104,9 @@ describe('payroll-policies (e2e)', () => {
       expect(second.body.id).toBe(first.body.id);
       expect(second.body.roundingIncrementMinutes).toBe(30);
 
-      const rows = await prisma.payrollAdjustmentPolicy.findMany({ where: { companyId: owner.companyId, scope: 'COMPANY' } });
+      const rows = await runWithTenantContext({ companyId: owner.companyId }, async () =>
+        prisma.payrollAdjustmentPolicy.findMany({ where: { companyId: owner.companyId, scope: 'COMPANY' } }),
+      );
       expect(rows).toHaveLength(1);
     });
 

@@ -16,6 +16,7 @@ import { CompaniesService } from './companies.service';
 import { RateLimiterService } from '@shift-tracker/rate-limiter';
 import { Audit } from '../audit-log/audit.decorator';
 import { AuditLogInterceptor } from '../audit-log/audit-log.interceptor';
+import { AuthorizationService } from '../auth/authorization.service';
 
 /**
  * Every route here requires the caller's JWT-resolved `companyId` to match `:id` in the
@@ -32,6 +33,7 @@ export class CompaniesController {
   constructor(
     private readonly companiesService: CompaniesService,
     private readonly rateLimiter: RateLimiterService,
+    private readonly authorizationService: AuthorizationService,
   ) {}
 
   private assertOwnCompany(user: AuthenticatedUser, routeCompanyId: string) {
@@ -85,8 +87,14 @@ export class CompaniesController {
     return { id: membershipId };
   }
 
+  /**
+   * Scoping delegates entirely to `AuthorizationService.getAccessibleRestaurantIds` (never an
+   * inline role comparison here) — `OWNER`/`PLATFORM_ADMIN` get `null` (company-wide),
+   * `MANAGER` gets their own `RestaurantManager` restaurant ids (possibly empty), matching
+   * `GET /companies/:id/reports/dashboard`'s scoping rule (TDD §18.2/§5).
+   */
   @Get('companies/:id/audit-log')
-  @Roles('OWNER')
+  @Roles('OWNER', 'MANAGER')
   async listAuditLog(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -94,9 +102,8 @@ export class CompaniesController {
     @Query('pageSize') pageSize = '20',
   ): Promise<PaginatedAuditLogResponseDto> {
     this.assertOwnCompany(user, id);
-    // TODO(Phase 2): add the MANAGER branch — restaurant-filtered entries only, once
-    // RestaurantManager rows exist to filter by (plan §2.2 US-2.5's deliberate narrowing).
-    const result = await this.companiesService.listAuditLog(id, Number(page), Number(pageSize));
+    const restaurantIds = await this.authorizationService.getAccessibleRestaurantIds(user, id);
+    const result = await this.companiesService.listAuditLog(id, Number(page), Number(pageSize), restaurantIds);
     return plainToInstance(PaginatedAuditLogResponseDto, result, { excludeExtraneousValues: true });
   }
 

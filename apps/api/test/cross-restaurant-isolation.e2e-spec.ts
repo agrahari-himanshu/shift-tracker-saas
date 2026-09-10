@@ -270,7 +270,7 @@ describe('cross-restaurant-isolation (e2e)', () => {
       });
 
       expect(auditLogs.length).toBeGreaterThan(0);
-      const creationLog = auditLogs.find((log) => log.action === 'Staff.created');
+      const creationLog = auditLogs.find((log) => log.action === 'staff.created');
       expect(creationLog).not.toBeNull();
       expect(creationLog?.restaurantId).toBe(restaurantAId);
     });

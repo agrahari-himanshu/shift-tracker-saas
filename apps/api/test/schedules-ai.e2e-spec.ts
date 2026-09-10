@@ -5,6 +5,8 @@ import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { tenantContextStorage } from '../src/common/tenant/tenant-context';
 import { GEMINI_SCHEDULE_CLIENT, GeminiScheduleClient, GenerateScheduleInput } from '../src/schedules-ai/gemini-schedule-client';
+import { AiScheduleProcessor } from '../src/schedules-ai/ai-schedule.processor';
+import { AiScheduleJobData } from '../src/schedules-ai/ai-schedule.queue';
 
 /**
  * TDD §5/§11/§15 — `schedules-ai` generate → review → publish flow. `ai-schedule-abuse.
@@ -14,6 +16,7 @@ import { GEMINI_SCHEDULE_CLIENT, GeminiScheduleClient, GenerateScheduleInput } f
 describe('schedules-ai (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let aiScheduleProcessor: AiScheduleProcessor;
   let lastInput: GenerateScheduleInput | undefined;
 
   beforeAll(async () => {
@@ -29,6 +32,7 @@ describe('schedules-ai (e2e)', () => {
     };
     app = await createTestApp((builder) => builder.overrideProvider(GEMINI_SCHEDULE_CLIENT).useValue(stubGeminiClient));
     prisma = app.get(PrismaService);
+    aiScheduleProcessor = app.get(AiScheduleProcessor);
   });
 
   beforeEach(async () => {
@@ -94,20 +98,27 @@ describe('schedules-ai (e2e)', () => {
       .expect(200);
   }
 
-  async function waitFor(check: () => Promise<boolean>, timeoutMs = 5000, intervalMs = 100): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await check()) return;
-      await new Promise((resolve) => setTimeout(resolve, intervalMs));
-    }
-    throw new Error('waitFor timed out');
-  }
-
   it('generates a draft batch (not visible to staff-facing queries), then a manager publishes it', async () => {
     const owner = await signup('owner@example.com', 'Company A');
     const restaurantId = await createRestaurant(owner.accessToken);
     const staffId = await createStaff(owner.accessToken, restaurantId, 'Staffer', '1234');
     await enableAiScheduling(owner.companyId);
+
+    // `AiScheduleProcessor.enqueueGenerate` just hands the job to a real BullMQ `Queue`, which a
+    // real `Worker` (against real Redis) picks up asynchronously — there's no bound on how long
+    // that takes in the test environment, and polling for it with a fixed timeout is exactly the
+    // kind of test-determinism problem `runGenerate`'s own doc comment calls out (same reasoning
+    // as `AbandonedShiftProcessor`'s directly-invocable `run*` methods). So: intercept the
+    // enqueue call to capture the job data the controller/service actually built, then invoke
+    // `runGenerate` directly and deterministically ourselves instead of relying on worker
+    // pickup — this still exercises the real controller -> service -> processor wiring, it just
+    // replaces "wait an unbounded amount of time for BullMQ" with a direct call.
+    let enqueuedData: AiScheduleJobData | undefined;
+    const enqueueSpy = jest
+      .spyOn(aiScheduleProcessor, 'enqueueGenerate')
+      .mockImplementation(async (data: AiScheduleJobData) => {
+        enqueuedData = data;
+      });
 
     const genRes = await request(app.getHttpServer())
       .post(`/restaurants/${restaurantId}/schedules/ai-generate`)
@@ -117,12 +128,10 @@ describe('schedules-ai (e2e)', () => {
     const jobId = genRes.body.jobId as string;
     expect(typeof jobId).toBe('string');
 
-    await waitFor(async () => {
-      const rows = await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
-        return await prisma.shift.findMany({ where: { draftBatchId: jobId } });
-      });
-      return rows.length === 1;
-    });
+    expect(enqueuedData).toBeDefined();
+    expect(enqueuedData?.draftBatchId).toBe(jobId);
+    await aiScheduleProcessor.runGenerate(enqueuedData as AiScheduleJobData);
+    enqueueSpy.mockRestore();
 
     const draftRows = await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
       return await prisma.shift.findMany({ where: { draftBatchId: jobId } });

@@ -163,18 +163,27 @@ export class CompaniesService {
         const newManagerId = randomUUID();
         const isManagerInvite = invite.role === 'MANAGER' && Boolean(invite.restaurantId);
 
-        // `Invite.update` still goes through raw SQL here, same reasoning as the initial
-        // token lookup above: even the array form of `$transaction` was observed (empirically,
-        // against this Prisma version's tracing/AsyncResource wrapping) to lose the
-        // AsyncLocalStorage tenant context for a tenant-scoped model specifically inside
-        // `$transaction`, regardless of interactive-vs-array form. `companyId` is already
-        // fully validated by this point (looked up + suspension-checked above), so a raw,
-        // parameterized `UPDATE` is safe and sidesteps the middleware's ambient-context lookup
-        // entirely rather than silently skipping its check.
-        // `set_config` runs FIRST (not just before the raw UPDATE): array-form `$transaction`
-        // executes its elements in order within one Postgres transaction, and every
-        // RLS-protected op in this batch (including `restaurantManager.create` below) needs
-        // `app.current_company_id` set before it runs, not only the raw Invite update.
+        // `Invite.update` AND `restaurantManager.create` go through raw SQL here rather than
+        // the ordinary ORM call, for the same reason: `RestaurantService`'s injected
+        // `PrismaService` is `withRlsSessionContext()`-wrapped (see `prisma.service.ts`), whose
+        // `$allOperations` extension hook eagerly self-dispatches its own
+        // `prisma.$transaction([setConfig, query(args)])` the instant an RLS-protected model
+        // (`RLS_PROTECTED_MODELS` in `rls-session-context.extension.ts` — includes both
+        // `Invite` and `RestaurantManager`) is called, rather than returning a lazy
+        // `PrismaPromise` that could be deferred into *this* array. Building `this.prisma
+        // .restaurantManager.create(...)` while assembling `ops` therefore fires an
+        // independent, immediate mini-transaction on a separate connection — before
+        // `user.create()` below has even been sent to the outer `$transaction(ops)` call — so
+        // the just-generated `newUserId` doesn't exist yet and `RestaurantManager_userId_fkey`
+        // is violated deterministically. `User` and `CompanyMembership` aren't in
+        // `RLS_PROTECTED_MODELS`, so those two calls stay ordinary ORM calls and remain lazy/
+        // deferred correctly. Raw, parameterized SQL bypasses the extension's model hook
+        // entirely (it only wraps model operations, not `$executeRaw`) while staying inside
+        // this same outer array transaction, in order, on the same connection.
+        // `set_config` runs FIRST (not just before the raw statements): array-form
+        // `$transaction` executes its elements in order within one Postgres transaction, and
+        // every RLS-protected op in this batch needs `app.current_company_id` set before it
+        // runs, not only the raw Invite update.
         const ops: unknown[] = [
           this.prisma.$executeRaw`SELECT set_config('app.current_company_id', ${invite.companyId}, true)`,
           this.prisma.user.create({
@@ -185,11 +194,10 @@ export class CompaniesService {
           }),
         ];
         if (isManagerInvite) {
-          ops.push(
-            this.prisma.restaurantManager.create({
-              data: { id: newManagerId, userId: newUserId, restaurantId: invite.restaurantId!, companyId: invite.companyId },
-            }),
-          );
+          ops.push(this.prisma.$executeRaw`
+            INSERT INTO "RestaurantManager" ("id", "userId", "restaurantId", "companyId", "createdAt")
+            VALUES (${newManagerId}, ${newUserId}, ${invite.restaurantId}, ${invite.companyId}, now())
+          `);
         }
         ops.push(this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`);
 
@@ -197,7 +205,7 @@ export class CompaniesService {
         const membership = results[2] as { id: string; userId: string; companyId: string; role: string };
         await this.recordInviteAcceptedAudit(invite.companyId, membership);
         if (isManagerInvite) {
-          const manager = results[3] as { id: string; userId: string; restaurantId: string };
+          const manager = { id: newManagerId, userId: newUserId, restaurantId: invite.restaurantId! };
           await this.recordManagerAssignedAudit(invite.companyId, membership.userId, manager);
         }
         return { membership, isNewUser: true };
@@ -217,6 +225,11 @@ export class CompaniesService {
 
       // `set_config` runs first, same reasoning as the new-user branch above — every
       // RLS-protected op in this batch needs `app.current_company_id` set before it runs.
+      // `restaurantManager.create` uses raw SQL for the same reason as the new-user branch
+      // above (the RLS-session-context extension's `$allOperations` hook self-dispatches an
+      // eager, independent mini-transaction for any `RLS_PROTECTED_MODELS` member instead of
+      // returning a lazy `PrismaPromise` deferrable into this array) — see that branch's
+      // comment for the full explanation.
       const ops: unknown[] = [
         this.prisma.$executeRaw`SELECT set_config('app.current_company_id', ${invite.companyId}, true)`,
       ];
@@ -228,11 +241,10 @@ export class CompaniesService {
         );
       }
       if (isManagerInvite) {
-        ops.push(
-          this.prisma.restaurantManager.create({
-            data: { id: managerId, userId: user.id, restaurantId: invite.restaurantId!, companyId: invite.companyId },
-          }),
-        );
+        ops.push(this.prisma.$executeRaw`
+          INSERT INTO "RestaurantManager" ("id", "userId", "restaurantId", "companyId", "createdAt")
+          VALUES (${managerId}, ${user.id}, ${invite.restaurantId}, ${invite.companyId}, now())
+        `);
       }
       ops.push(this.prisma.$executeRaw`UPDATE "Invite" SET "consumedAt" = now() WHERE "id" = ${invite.id}`);
 
@@ -242,7 +254,7 @@ export class CompaniesService {
         await this.recordInviteAcceptedAudit(invite.companyId, membership);
       }
       if (isManagerInvite) {
-        const manager = results[existingMembership ? 1 : 2] as { id: string; userId: string; restaurantId: string };
+        const manager = { id: managerId, userId: user.id, restaurantId: invite.restaurantId! };
         await this.recordManagerAssignedAudit(invite.companyId, user.id, manager);
       }
       return { membership, isNewUser: false };
@@ -298,19 +310,20 @@ export class CompaniesService {
   }
 
   /**
-   * US-2.5 — OWNER branch only this phase (no Restaurant/RestaurantManager exist yet).
-   * TODO(Phase 2): add the MANAGER branch that additionally filters by
-   * `restaurantId IN (their RestaurantManager rows)` per TDD §5's audit-log row.
+   * US-2.5. `restaurantIds`: `null` means company-wide (OWNER/PLATFORM_ADMIN), an array means
+   * restrict to exactly those restaurants (MANAGER) — an empty array must fail closed to zero
+   * rows, never fall through to the unfiltered query (TDD §18.2/§5).
    */
-  async listAuditLog(companyId: string, page: number, pageSize: number) {
+  async listAuditLog(companyId: string, page: number, pageSize: number, restaurantIds: string[] | null = null) {
+    const restaurantScope = restaurantIds !== null ? { restaurantId: { in: restaurantIds } } : {};
     const [items, total] = await this.prisma.$transaction([
       this.prisma.auditLog.findMany({
-        where: { companyId },
+        where: { companyId, ...restaurantScope },
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
-      this.prisma.auditLog.count({ where: { companyId } }),
+      this.prisma.auditLog.count({ where: { companyId, ...restaurantScope } }),
     ]);
     return { items, total, page, pageSize };
   }
