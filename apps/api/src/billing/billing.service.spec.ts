@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { BillingService } from './billing.service';
 
 function makeAdapterStub() {
@@ -12,9 +12,22 @@ function makeAdapterStub() {
   };
 }
 
+/**
+ * Stubs `PaymentProviderFactory` (BILLING_FDD §5 Phase B1) rather than a single injected
+ * adapter — `forCompany`/`resolve` both just return whatever adapter stub the test constructed,
+ * so these tests exercise "BillingService goes through the factory" without caring which
+ * concrete provider it resolves to.
+ */
+function makeProviderFactoryStub(adapter: ReturnType<typeof makeAdapterStub>) {
+  return {
+    resolve: jest.fn().mockReturnValue(adapter),
+    forCompany: jest.fn().mockReturnValue(adapter),
+  };
+}
+
 function makePrismaStub(
   subscription: unknown = null,
-  company: unknown = { id: 'company-1', name: 'Acme' }
+  company: unknown = { id: 'company-1', name: 'Acme', paymentProvider: 'STRIPE' }
 ) {
   return {
     subscription: { findFirst: jest.fn().mockResolvedValue(subscription) },
@@ -53,7 +66,7 @@ describe('BillingService (BILLING_FDD §5/§9, Phase B0)', () => {
     const resolver = makeResolverStub(ctx);
     const service = new BillingService(
       makePrismaStub() as any,
-      makeAdapterStub() as any,
+      makeProviderFactoryStub(makeAdapterStub()) as any,
       resolver as any
     );
 
@@ -80,7 +93,7 @@ describe('BillingService (BILLING_FDD §5/§9, Phase B0)', () => {
     });
     const service = new BillingService(
       prisma as any,
-      adapter as any,
+      makeProviderFactoryStub(adapter) as any,
       makeResolverStub(null) as any
     );
 
@@ -88,8 +101,31 @@ describe('BillingService (BILLING_FDD §5/§9, Phase B0)', () => {
 
     expect(result).toEqual({ checkoutUrl: 'https://checkout.stripe.com/x' });
     expect(adapter.createCheckoutSession).toHaveBeenCalledWith(
-      { id: 'company-1', name: 'Acme' },
+      expect.objectContaining({ id: 'company-1', name: 'Acme' }),
       expect.objectContaining({ key: 'ENTERPRISE' })
+    );
+  });
+
+  it('startCheckout resolves the adapter via PaymentProviderFactory.forCompany, not a hardcoded adapter (BILLING_FDD §5 Phase B1)', async () => {
+    const adapter = makeAdapterStub();
+    adapter.createCheckoutSession.mockResolvedValue({ checkoutUrl: 'https://checkout.razorpay.com/x' });
+    const prisma = makePrismaStub(null, { id: 'company-1', name: 'Acme', paymentProvider: 'RAZORPAY' });
+    prisma.plan.findUniqueOrThrow.mockResolvedValue({
+      id: 'plan-2',
+      key: 'ENTERPRISE',
+      name: 'Enterprise',
+      priceAmount: '99.00',
+      currency: 'usd',
+      billingInterval: 'MONTHLY',
+      trialDays: 0,
+    });
+    const providerFactory = makeProviderFactoryStub(adapter);
+    const service = new BillingService(prisma as any, providerFactory as any, makeResolverStub(null) as any);
+
+    await service.startCheckout('company-1', 'ENTERPRISE');
+
+    expect(providerFactory.forCompany).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentProvider: 'RAZORPAY' })
     );
   });
 
@@ -98,7 +134,7 @@ describe('BillingService (BILLING_FDD §5/§9, Phase B0)', () => {
     const prisma = makePrismaStub(liveSubscription);
     const service = new BillingService(
       prisma as any,
-      adapter as any,
+      makeProviderFactoryStub(adapter) as any,
       makeResolverStub(null) as any
     );
 
@@ -112,12 +148,38 @@ describe('BillingService (BILLING_FDD §5/§9, Phase B0)', () => {
     const prisma = makePrismaStub(null);
     const service = new BillingService(
       prisma as any,
-      adapter as any,
+      makeProviderFactoryStub(adapter) as any,
       makeResolverStub(null) as any
     );
 
     await expect(service.cancelSubscription('company-1', true)).rejects.toThrow(NotFoundException);
     expect(adapter.cancelSubscription).not.toHaveBeenCalled();
+  });
+
+  it('cancelSubscription fails closed (ConflictException, never forwarding null) when the live subscription has no real providerSubscriptionId yet', async () => {
+    const adapter = makeAdapterStub();
+    const prisma = makePrismaStub({ ...liveSubscription, providerSubscriptionId: null });
+    const service = new BillingService(
+      prisma as any,
+      makeProviderFactoryStub(adapter) as any,
+      makeResolverStub(null) as any
+    );
+
+    await expect(service.cancelSubscription('company-1', true)).rejects.toThrow(ConflictException);
+    expect(adapter.cancelSubscription).not.toHaveBeenCalled();
+  });
+
+  it('changePlan fails closed (ConflictException, never forwarding null) when the live subscription has no real providerSubscriptionId yet', async () => {
+    const adapter = makeAdapterStub();
+    const prisma = makePrismaStub({ ...liveSubscription, providerSubscriptionId: null });
+    const service = new BillingService(
+      prisma as any,
+      makeProviderFactoryStub(adapter) as any,
+      makeResolverStub(null) as any
+    );
+
+    await expect(service.changePlan('company-1', 'PRO' as never)).rejects.toThrow(ConflictException);
+    expect(adapter.changePlan).not.toHaveBeenCalled();
   });
 
   it('changePlan resolves the new plan and delegates the current providerSubscriptionId + new plan to the adapter', async () => {
@@ -137,7 +199,7 @@ describe('BillingService (BILLING_FDD §5/§9, Phase B0)', () => {
     });
     const service = new BillingService(
       prisma as any,
-      adapter as any,
+      makeProviderFactoryStub(adapter) as any,
       makeResolverStub(null) as any
     );
 
@@ -146,6 +208,7 @@ describe('BillingService (BILLING_FDD §5/§9, Phase B0)', () => {
     expect(result).toEqual({ effectiveAt: new Date('2026-01-01T00:00:00Z') });
     expect(adapter.changePlan).toHaveBeenCalledWith(
       'sub_stripe_1',
+      expect.objectContaining({ key: 'ENTERPRISE' }),
       expect.objectContaining({ key: 'PRO' })
     );
   });

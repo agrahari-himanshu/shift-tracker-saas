@@ -10,7 +10,13 @@ import { RedisIoAdapter } from './realtime/redis-io.adapter';
 import { DEV_CORS_ORIGINS } from './common/config/cors';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // `rawBody: true` — BILLING_FDD §6/§11 (Phase B2): webhook signature verification
+  // (`PaymentProviderAdapter.verifyWebhookSignature`) needs the exact bytes Stripe/Razorpay
+  // signed, not Nest's default JSON-parsed-then-reserialized body — re-serializing would
+  // change whitespace/key order and break the HMAC check. Nest exposes the original bytes as
+  // `req.rawBody` (a `Buffer`) on every request once this is enabled; `BillingWebhooksController`
+  // is the only consumer.
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   app.useLogger(app.get(Logger)); // nestjs-pino replaces Nest's default logger (TDD §14.1)
 
   app.use(cookieParser());

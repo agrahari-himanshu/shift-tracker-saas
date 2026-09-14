@@ -26,10 +26,11 @@ import { PinoLogger } from 'nestjs-pino';
  * `CompanyCreatedListener` depend on the factory, never a single injected adapter.
  *
  * `BillingPlanContextResolver` is exported so it satisfies `feature-flags`'s
- * `PlanContextResolver` interface, but this module is still NOT wired into `AppModule`'s
- * `FeatureFlagsModule` provider for `PLAN_CONTEXT_RESOLVER` — that swap (replacing
- * `NoopPlanContextResolver`) remains deliberately deferred, unrelated to this module being
- * imported into `AppModule` (2026-09-14) so `CompanyCreatedListener` actually runs on signup.
+ * `PlanContextResolver` interface, and IS now wired in as the real `PLAN_CONTEXT_RESOLVER`
+ * implementation — not from this module directly (this module never imports `feature-flags`),
+ * but via `../common/plan-context-resolver.module.ts`, the small composition module
+ * `FeatureFlagsModule` imports specifically to obtain this binding without either bounded
+ * context importing the other's concrete classes (TDD §7.1).
  */
 @Module({
   // CacheModule: `RateLimiterService`'s Redis-backed `throttle:billing-webhook:<provider>`
