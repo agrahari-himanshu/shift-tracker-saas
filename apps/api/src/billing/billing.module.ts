@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { CacheModule } from '@shift-tracker/cache';
 import { RateLimiterService } from '@shift-tracker/rate-limiter';
 import { PrismaModule } from '../common/prisma/prisma.module';
+import { PrismaService } from '../common/prisma/prisma.service';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { StripeAdapter, RazorpayAdapter } from '@shift-tracker/payment-providers';
@@ -14,6 +15,8 @@ import { BillingWebhooksController } from './billing-webhooks.controller';
 import { BillingController } from './billing.controller';
 import { BILLING_EVENT_HANDLERS, BillingEventProcessor } from '@shift-tracker/queue';
 import { BillingEventHandler } from './billing-event.handler';
+import { BillingWebhookService, BILLING_WEBHOOK_SERVICE_STRIPE, BILLING_WEBHOOK_SERVICE_RAZORPAY } from '@shift-tracker/webhooks';
+import { PinoLogger } from 'nestjs-pino';
 
 /**
  * BILLING_FDD §9 (Phase B1). Per-company provider selection: `StripeAdapter`/`RazorpayAdapter`
@@ -50,6 +53,33 @@ import { BillingEventHandler } from './billing-event.handler';
     { provide: BILLING_EVENT_HANDLERS, useExisting: BillingEventHandler },
     BillingEventProcessor,
     RateLimiterService,
+    // Per-provider `BillingWebhookService` instances (BILLING_FDD §6's "two routes, one per
+    // provider" design — see `BillingWebhookService`'s own doc comment for why a single,
+    // per-company-resolved instance via `PaymentProviderFactory` is the wrong tool here). Not
+    // `@Injectable()`-decorated (plain `BaseWebhookService` subclass, per
+    // `@shift-tracker/webhooks`'s doc comment on staying framework-agnostic), so each is wired
+    // up via a `useFactory` custom provider, mirroring `BILLING_EVENT_HANDLERS`'s DI-token
+    // pattern already used elsewhere in this module.
+    {
+      provide: BILLING_WEBHOOK_SERVICE_STRIPE,
+      inject: [StripeAdapter, PrismaService, BillingEventProcessor, PinoLogger],
+      useFactory: (
+        adapter: StripeAdapter,
+        prisma: PrismaService,
+        billingEventProcessor: BillingEventProcessor,
+        logger: PinoLogger,
+      ) => new BillingWebhookService('STRIPE', adapter, prisma, billingEventProcessor, logger),
+    },
+    {
+      provide: BILLING_WEBHOOK_SERVICE_RAZORPAY,
+      inject: [RazorpayAdapter, PrismaService, BillingEventProcessor, PinoLogger],
+      useFactory: (
+        adapter: RazorpayAdapter,
+        prisma: PrismaService,
+        billingEventProcessor: BillingEventProcessor,
+        logger: PinoLogger,
+      ) => new BillingWebhookService('RAZORPAY', adapter, prisma, billingEventProcessor, logger),
+    },
   ],
   exports: [BillingService, BillingPlanContextResolver, PaymentProviderFactory, BillingEventProcessor],
 })

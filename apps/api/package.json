@@ -38,6 +38,7 @@
     "@shift-tracker/queue": "workspace:*",
     "@shift-tracker/rate-limiter": "workspace:*",
     "@shift-tracker/types": "workspace:*",
+    "@shift-tracker/webhooks": "workspace:*",
     "@socket.io/redis-adapter": "^8.3.0",
     "bcrypt": "^6.0.0",
     "bullmq": "^5.0.0",

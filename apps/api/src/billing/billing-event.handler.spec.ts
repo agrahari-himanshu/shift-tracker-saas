@@ -80,7 +80,7 @@ describe('BillingEventHandler.processEvent (BILLING_FDD §6/§7/§8, Phase B2)',
 
     await handler.processEvent('evt-row-1');
 
-    expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+    expect(prisma.subscription.update).not.toHaveBeenCalled();
   });
 
   describe('SUBSCRIPTION_CREATED', () => {
@@ -101,20 +101,24 @@ describe('BillingEventHandler.processEvent (BILLING_FDD §6/§7/§8, Phase B2)',
         },
       });
       prisma.company.findUnique.mockResolvedValue({ id: 'company-1', ownerUserId: 'user-1', name: 'Acme' });
+      prisma.subscription.findMany.mockResolvedValue([{ id: 'sub-row-1', companyId: 'company-1', status: 'PAST_DUE' }]);
       const handler = makeHandler(prisma);
 
       await handler.processEvent('evt-row-1');
 
-      expect(prisma.subscription.updateMany).toHaveBeenCalledWith(
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { companyId: 'company-1', status: { in: ['TRIALING', 'ACTIVE', 'PAST_DUE'] } },
-          data: expect.objectContaining({
-            providerCustomerId: 'cus_1',
-            providerSubscriptionId: 'sub_1',
-            status: 'TRIALING',
-          }),
         })
       );
+      expect(prisma.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-row-1' },
+        data: expect.objectContaining({
+          providerCustomerId: 'cus_1',
+          providerSubscriptionId: 'sub_1',
+          status: 'TRIALING',
+        }),
+      });
       expect(prisma.billingEvent.update).toHaveBeenCalledWith({
         where: { id: 'evt-row-1' },
         data: { processedAt: expect.any(Date), companyId: 'company-1' },
@@ -140,7 +144,7 @@ describe('BillingEventHandler.processEvent (BILLING_FDD §6/§7/§8, Phase B2)',
 
       await handler.processEvent('evt-row-1');
 
-      expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+      expect(prisma.subscription.update).not.toHaveBeenCalled();
       expect(prisma.billingEvent.update).not.toHaveBeenCalled();
     });
 
@@ -161,11 +165,12 @@ describe('BillingEventHandler.processEvent (BILLING_FDD §6/§7/§8, Phase B2)',
         },
       });
       prisma.company.findUnique.mockResolvedValue({ id: 'company-1', ownerUserId: 'user-1', name: 'Acme' });
+      prisma.subscription.findMany.mockResolvedValue([{ id: 'sub-row-1', companyId: 'company-1', status: 'TRIALING' }]);
       const handler = makeHandler(prisma);
 
       await handler.processEvent('evt-row-1');
 
-      expect(prisma.subscription.updateMany).toHaveBeenCalledWith(
+      expect(prisma.subscription.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ trialEndsAt: null }) })
       );
     });
