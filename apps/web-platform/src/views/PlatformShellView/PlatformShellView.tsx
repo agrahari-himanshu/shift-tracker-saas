@@ -20,7 +20,10 @@ export function PlatformShellView({ children }: PlatformShellViewProps) {
   const navigate = useNavigate();
 
   const navItems = useMemo<AppHeaderNavItem[]>(
-    () => [{ key: 'companies', label: 'Companies', href: '/', isActive: location.pathname === '/' }],
+    () => [
+      { key: 'companies', label: 'Companies', href: '/', isActive: location.pathname === '/' },
+      { key: 'audit-log', label: 'Audit Log', href: '/audit-log', isActive: location.pathname === '/audit-log' },
+    ],
     [location.pathname],
   );
 
