@@ -31,6 +31,8 @@ export * from './companies/paginated-members-response.dto';
 // Platform admin
 export * from './platform-admin/platform-company-response.dto';
 export * from './platform-admin/list-companies-query.dto';
+export * from './platform-admin/list-platform-audit-log-query.dto';
+export * from './platform-admin/update-payment-provider.dto';
 
 // Restaurants
 export * from './restaurants/restaurant-response.dto';
@@ -80,3 +82,11 @@ export * from './schedules-ai/publish-ai-schedule-response.dto';
 export * from './reporting/report-date-range-query.dto';
 export * from './reporting/payroll-report-response.dto';
 export * from './reporting/dashboard-summary-response.dto';
+
+// Billing
+export * from './billing/start-checkout-request.dto';
+export * from './billing/cancel-subscription-request.dto';
+export * from './billing/cancel-subscription-response.dto';
+export * from './billing/subscription-response.dto';
+export * from './billing/invoice-response.dto';
+export * from './billing/checkout-response.dto';

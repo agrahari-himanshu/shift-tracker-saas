@@ -1,7 +1,14 @@
-import { Controller, Get, Param, Post, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
-import { ListCompaniesQueryDto, PaginatedPlatformCompaniesResponseDto, PlatformCompanyResponseDto } from '@shift-tracker/types';
+import {
+  ListCompaniesQueryDto,
+  ListPlatformAuditLogQueryDto,
+  PaginatedAuditLogResponseDto,
+  PaginatedPlatformCompaniesResponseDto,
+  PlatformCompanyResponseDto,
+  UpdatePaymentProviderDto,
+} from '@shift-tracker/types';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PlatformAdminGuard } from './platform-admin.guard';
 import { PlatformAdminService } from './platform-admin.service';
@@ -40,5 +47,46 @@ export class PlatformAdminController {
   async reinstate(@Param('id') id: string): Promise<PlatformCompanyResponseDto> {
     const company = await this.platformAdminService.reinstate(id);
     return plainToInstance(PlatformCompanyResponseDto, company, { excludeExtraneousValues: true });
+  }
+
+  @Patch(':id/payment-provider')
+  @Audit({ action: 'company.payment_provider_updated', entityType: 'Company' })
+  async updatePaymentProvider(
+    @Param('id') id: string,
+    @Body() body: UpdatePaymentProviderDto,
+  ): Promise<PlatformCompanyResponseDto> {
+    const company = await this.platformAdminService.updatePaymentProvider(id, body.paymentProvider);
+    return plainToInstance(PlatformCompanyResponseDto, company, { excludeExtraneousValues: true });
+  }
+}
+
+/**
+ * `GET /platform/audit-log` — cross-tenant, platform-admin-only exception (TDD §4.1/§13.3).
+ * A separate controller (rather than a method on `PlatformAdminController`) purely because that
+ * controller's `@Controller('platform/companies')` prefix would otherwise force this route under
+ * `/platform/companies/audit-log`; same guard/interceptor pattern, same `PlatformAdminService`.
+ */
+@ApiTags('platform-admin')
+@ApiBearerAuth('access-token')
+@Controller('platform/audit-log')
+@UseGuards(JwtAuthGuard, PlatformAdminGuard)
+@UseInterceptors(AuditLogInterceptor)
+export class PlatformAuditLogController {
+  constructor(private readonly platformAdminService: PlatformAdminService) {}
+
+  /**
+   * No `companyId`/`restaurantId` scoping — this IS the platform-admin cross-tenant exception
+   * (TDD §4.1). `companyId`/`entityType` are optional filters, reusing the same
+   * `AuditLogService`-backed query/pagination shape as `CompaniesController.listAuditLog`
+   * (`GET /companies/:id/audit-log`) rather than inventing new query logic.
+   */
+  @Get()
+  async list(@Query() query: ListPlatformAuditLogQueryDto): Promise<PaginatedAuditLogResponseDto> {
+    const result = await this.platformAdminService.listAuditLog(
+      { companyId: query.companyId, entityType: query.entityType },
+      query.page ?? 1,
+      query.pageSize ?? 20,
+    );
+    return plainToInstance(PaginatedAuditLogResponseDto, result, { excludeExtraneousValues: true });
   }
 }

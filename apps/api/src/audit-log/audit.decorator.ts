@@ -15,7 +15,8 @@ export interface AuditMetadata {
     | 'TimeLog'
     | 'CompanyMembership'
     | 'RestaurantManager'
-    | 'Invite';
+    | 'Invite'
+    | 'Subscription';
   /** Fetch the id of the affected entity from the response body ('response.id' default) or a param. */
   entityIdFrom?: 'response' | 'param';
   entityIdParam?: string;
