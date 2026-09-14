@@ -9,13 +9,15 @@ export interface TenantContextValue {
   /**
    * Narrow, explicitly-named exception mirroring TDD §4.2's Postgres-level
    * `*_bootstrap_lookup` RLS policies, but at the JS `tenantScopingMiddleware` layer
-   * (TDD §4.1). Set ONLY via `runBootstrapBypass()`, scoped to exactly the one "discover my
-   * own tenant" ORM read (Invite.tokenHash / DeviceEnrollmentCode.code / Device.id) that runs
-   * with no `companyId` in context by construction. When true and `companyId` is still
-   * absent, `tenantScopingMiddleware` passes the query through unmodified instead of throwing
-   * or injecting a `companyId` filter — row visibility is still governed exclusively by the
-   * matching Postgres bootstrap policy, never by this flag. Irrelevant once `companyId` is
-   * present, and never set anywhere outside that one read.
+   * (TDD §4.1). Set ONLY via `runBootstrapBypass()`, scoped to exactly one of the "discover my
+   * own tenant" ORM reads that run with no `companyId` in context by construction:
+   * Invite.tokenHash, DeviceEnrollmentCode.code, Device.id, Subscription.providerSubscriptionId
+   * / providerCustomerId (BILLING_FDD), and RestaurantManager.userId
+   * (`AuthService.fetchMembershipsAndAssignments`, called from `login`/`refresh`). When true
+   * and `companyId` is still absent, `tenantScopingMiddleware` passes the query through
+   * unmodified instead of throwing or injecting a `companyId` filter — row visibility is still
+   * governed exclusively by the matching Postgres bootstrap policy, never by this flag.
+   * Irrelevant once `companyId` is present, and never set anywhere outside those reads.
    */
   bootstrapBypass?: boolean;
 }

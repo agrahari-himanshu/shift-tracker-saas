@@ -6,6 +6,8 @@ import { PinoLogger } from 'nestjs-pino';
 import * as bcrypt from 'bcrypt';
 import { randomBytes, createHash } from 'node:crypto';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { bootstrapLookup } from '../common/prisma/bootstrap-lookup';
+import { runWithTenantContext } from '../common/tenant/tenant-context';
 import { NotificationsService } from '../notifications/notifications.service';
 
 const PASSWORD_BCRYPT_COST = 12;
@@ -109,6 +111,32 @@ export class AuthService {
    * with no `CompanyMembership` at all — see CompaniesService's MANAGER-with-restaurantId
    * invite path). Used by login/refresh; signup skips this since a brand-new company has
    * neither RestaurantManager rows nor any membership besides the one just created.
+   *
+   * `CompanyMembership` was deliberately never added to `TENANT_SCOPED_MODELS` (TDD §4.1) —
+   * it's the original "discover my own tenant" mechanism for company-level users, so the plain
+   * `findMany` above is fine with no `companyId` in context. `RestaurantManager` IS in
+   * `TENANT_SCOPED_MODELS`, though, so a plain `findMany` here (called from `login`/`refresh`,
+   * both pre-auth with no `companyId` resolved yet) trips `tenantScopingMiddleware`'s
+   * fail-closed throw. This is the same "discover my own tenant" shape TDD §4.2's 2026-09-08
+   * revision note already established for Invite.tokenHash/DeviceEnrollmentCode.code/Device.id
+   * (and BILLING_FDD's Subscription.providerSubscriptionId/providerCustomerId) — another
+   * instance of that existing pattern, not a new mechanism, via the shared `bootstrapLookup()`
+   * helper. Unlike those single-row lookups, this one is a `findMany` keyed by `userId` rather
+   * than a unique token/code/id — a user can legitimately manage multiple restaurants — so the
+   * matching `restaurant_manager_bootstrap_lookup` RLS policy (migration
+   * `20260915020000_add_restaurant_manager_rls_bootstrap_lookup_policy`) admits every row whose
+   * `userId` equals the session variable, not just one.
+   *
+   * Deliberately NOT `include: { restaurant: ... }` on that bootstrap read: `Restaurant` is
+   * itself RLS-protected (`tenant_isolation`, requiring `app.current_company_id`) with no
+   * bootstrap policy of its own, and the bootstrap read only ever sets
+   * `app.bootstrap_restaurant_manager_user_id` — a joined/nested `Restaurant` fetch would be
+   * silently filtered to zero rows by RLS, not throw, which would surface as every restaurant
+   * name coming back empty rather than a 500. Instead, restaurant names are fetched in a
+   * second pass, per distinct `companyId` already present on the (RLS-verified)
+   * `RestaurantManager` rows — legitimate, system-derived values, not client input — using
+   * `runWithTenantContext()` to re-establish ordinary fail-closed tenant scoping for that read
+   * (same pattern as `AiScheduleHandler`/`AbandonedShiftHandler`/`BillingEventHandler`).
    */
   private async fetchMembershipsAndAssignments(userId: string) {
     const [memberships, restaurantManagers] = await Promise.all([
@@ -117,11 +145,19 @@ export class AuthService {
         include: { company: { select: { name: true } } },
         orderBy: { createdAt: 'asc' },
       }),
-      this.prisma.restaurantManager.findMany({
-        where: { userId },
-        include: { restaurant: { select: { name: true } } },
-      }),
+      bootstrapLookup(
+        this.prisma,
+        'app.bootstrap_restaurant_manager_user_id',
+        userId,
+        () =>
+          this.prisma.restaurantManager.findMany({
+            where: { userId },
+            select: { restaurantId: true, companyId: true },
+          }),
+      ),
     ]);
+
+    const restaurantNameById = await this.fetchRestaurantNamesByCompany(restaurantManagers);
 
     return {
       memberships: memberships.map((m) => ({
@@ -132,10 +168,43 @@ export class AuthService {
       })),
       restaurantAssignments: restaurantManagers.map((rm) => ({
         restaurantId: rm.restaurantId,
-        restaurantName: rm.restaurant.name,
+        restaurantName: restaurantNameById.get(rm.restaurantId) ?? '',
         companyId: rm.companyId,
       })),
     };
+  }
+
+  /**
+   * Second pass for `fetchMembershipsAndAssignments`: resolves restaurant names for a set of
+   * already-verified `{ restaurantId, companyId }` pairs, one `runWithTenantContext()` scope
+   * per distinct `companyId` so the ordinary `tenantScopingMiddleware`/RLS path handles the
+   * read normally (both the `companyId` filter injection and `app.current_company_id`).
+   */
+  private async fetchRestaurantNamesByCompany(
+    restaurantManagers: { restaurantId: string; companyId: string }[],
+  ): Promise<Map<string, string>> {
+    const restaurantIdsByCompany = new Map<string, string[]>();
+    for (const rm of restaurantManagers) {
+      const ids = restaurantIdsByCompany.get(rm.companyId) ?? [];
+      ids.push(rm.restaurantId);
+      restaurantIdsByCompany.set(rm.companyId, ids);
+    }
+
+    const restaurantNameById = new Map<string, string>();
+    await Promise.all(
+      Array.from(restaurantIdsByCompany.entries()).map(([companyId, restaurantIds]) =>
+        runWithTenantContext({ companyId }, async () => {
+          const restaurants = await this.prisma.restaurant.findMany({
+            where: { id: { in: restaurantIds } },
+            select: { id: true, name: true },
+          });
+          for (const restaurant of restaurants) {
+            restaurantNameById.set(restaurant.id, restaurant.name);
+          }
+        }),
+      ),
+    );
+    return restaurantNameById;
   }
 
   async signup(email: string, password: string, companyName: string) {
