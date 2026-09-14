@@ -21,6 +21,15 @@ export const RLS_PROTECTED_MODELS = new Set([
   'CompanyFeatureFlag',
   'PayrollAdjustmentPolicy',
   'Invite',
+  // BILLING_FDD §4 (Phase B0)/TDD §4.1: Subscription/Invoice/PaymentMethod are tenant-owned with
+  // a required companyId and carry a `tenant_isolation` RLS policy
+  // (20260909010000_add_billing_rls_policies) exactly like every other model above — this list
+  // must agree with `tenant-scoping.middleware.ts`'s `TENANT_SCOPED_MODELS`, which already
+  // included these three. `BillingEvent` is correctly omitted from both lists (nullable
+  // companyId, unauthenticated webhook write path — see that file's comment).
+  'Subscription',
+  'Invoice',
+  'PaymentMethod',
 ]);
 
 /**

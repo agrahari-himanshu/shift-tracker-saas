@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
+import { runWithTenantContext } from '../src/common/tenant/tenant-context';
 import { createHash } from 'node:crypto';
 
 describe('auth (e2e)', () => {
@@ -94,15 +95,23 @@ describe('auth (e2e)', () => {
 
     it('returns populated restaurantAssignments and empty memberships for a Restaurant-Manager-only user (no CompanyMembership row)', async () => {
       const company = await prisma.company.findFirst({ where: { name: signupBody.companyName } });
-      const restaurant = await prisma.restaurant.create({
-        data: { companyId: company!.id, name: 'Downtown Location', address: '123 Main St', timezone: 'America/New_York' },
-      });
+      // Restaurant/RestaurantManager are TENANT_SCOPED_MODELS (TDD §4.1) — direct test-setup
+      // writes need an explicit companyId in AsyncLocalStorage context, same as every other
+      // e2e spec's setup for these models (e.g. restaurant-crud.e2e-spec.ts), since there is no
+      // HTTP request here to have a TenantGuard-populated context.
+      const restaurant = await runWithTenantContext({ companyId: company!.id }, async () =>
+        await prisma.restaurant.create({
+          data: { companyId: company!.id, name: 'Downtown Location', address: '123 Main St', timezone: 'America/New_York' },
+        }),
+      );
       const managerUser = await prisma.user.create({
         data: { email: 'manager@example.com', passwordHash: (await prisma.user.findUnique({ where: { email: signupBody.email } }))!.passwordHash },
       });
-      await prisma.restaurantManager.create({
-        data: { userId: managerUser.id, restaurantId: restaurant.id, companyId: company!.id },
-      });
+      await runWithTenantContext({ companyId: company!.id }, async () =>
+        await prisma.restaurantManager.create({
+          data: { userId: managerUser.id, restaurantId: restaurant.id, companyId: company!.id },
+        }),
+      );
 
       const res = await request(app.getHttpServer())
         .post('/auth/login')
