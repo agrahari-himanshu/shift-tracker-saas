@@ -41,8 +41,17 @@ export class RestaurantsService {
    * List all restaurants for the current company (tenant).
    * Tenant scoping via Prisma middleware ensures only this company's restaurants are returned.
    */
-  async list() {
+  /**
+   * `restaurantIds`: `null` means company-wide (OWNER/PLATFORM_ADMIN), an array restricts to
+   * exactly those restaurants (MANAGER) — an empty array must fail closed to zero rows, never
+   * fall through to the unfiltered query, mirroring `AuthorizationService
+   * .getAccessibleRestaurantIds`'s contract and `CompaniesService.listAuditLog`'s/
+   * `ReportingService`'s existing OWNER-vs-MANAGER scoping shape (TDD §18.2/§5).
+   */
+  async list(restaurantIds: string[] | null = null) {
+    const scope = restaurantIds !== null ? { id: { in: restaurantIds } } : {};
     return this.prisma.restaurant.findMany({
+      where: scope,
       orderBy: { createdAt: 'desc' },
     });
   }

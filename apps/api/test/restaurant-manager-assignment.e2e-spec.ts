@@ -314,6 +314,62 @@ describe('restaurant-manager-assignment (e2e)', () => {
     });
   });
 
+  describe('GET /restaurants list scoping (known-gap fix)', () => {
+    it('OWNER sees every restaurant in the company', async () => {
+      const owner = await signup('owner@example.com', 'Company A');
+      const restaurantId1 = await createRestaurant(owner.accessToken, 'Restaurant 1');
+      const restaurantId2 = await createRestaurant(owner.accessToken, 'Restaurant 2');
+
+      const res = await request(app.getHttpServer())
+        .get('/restaurants')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+
+      const ids = res.body.map((r: { id: string }) => r.id);
+      expect(ids).toContain(restaurantId1);
+      expect(ids).toContain(restaurantId2);
+    });
+
+    it('MANAGER only sees restaurants they are assigned to, not every restaurant in the company', async () => {
+      const owner = await signup('owner@example.com', 'Company A');
+      const restaurantId1 = await createRestaurant(owner.accessToken, 'Restaurant 1');
+      const restaurantId2 = await createRestaurant(owner.accessToken, 'Restaurant 2');
+
+      const managerEmail = 'manager@example.com';
+      const inviteToken = await sendManagerInvite(owner.accessToken, owner.companyId, managerEmail, restaurantId1);
+      const managerToken = await acceptInvite(inviteToken);
+
+      const res = await request(app.getHttpServer())
+        .get('/restaurants')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+
+      const ids = res.body.map((r: { id: string }) => r.id);
+      expect(ids).toContain(restaurantId1);
+      expect(ids).not.toContain(restaurantId2);
+    });
+
+    it('a MANAGER with no restaurant assignments yet sees an empty list, not the whole company', async () => {
+      const owner = await signup('owner@example.com', 'Company A');
+      await createRestaurant(owner.accessToken, 'Restaurant 1');
+      const restaurantId2 = await createRestaurant(owner.accessToken, 'Restaurant 2');
+
+      // Manager is invited/assigned to restaurant 2 only, so their list must be scoped to it —
+      // never fall through to the unfiltered company-wide query on an empty-looking scope.
+      const managerEmail = 'manager-empty@example.com';
+      const inviteToken = await sendManagerInvite(owner.accessToken, owner.companyId, managerEmail, restaurantId2);
+      const managerToken = await acceptInvite(inviteToken);
+
+      const res = await request(app.getHttpServer())
+        .get('/restaurants')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .expect(200);
+
+      expect(res.body.length).toBe(1);
+      expect(res.body[0].id).toBe(restaurantId2);
+    });
+  });
+
   describe('Audit logging', () => {
     it('creates AuditLog entry when manager is assigned', async () => {
       const owner = await signup('owner@example.com', 'Company A');

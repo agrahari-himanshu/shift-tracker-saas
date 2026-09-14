@@ -70,13 +70,21 @@ export class RestaurantsController {
 
   /**
    * GET /restaurants
-   * List all restaurants for the current company (tenant).
-   * Tenant scoping via PrismaService middleware applies automatically.
+   * List restaurants for the current company (tenant). Tenant scoping via PrismaService
+   * middleware applies automatically on top of this.
+   *
+   * Scoping delegates entirely to `AuthorizationService.getAccessibleRestaurantIds` (never an
+   * inline role comparison here) — `OWNER`/`PLATFORM_ADMIN` get `null` (company-wide), `MANAGER`
+   * gets their own `RestaurantManager` restaurant ids (possibly empty), matching
+   * `GET /companies/:id/audit-log` and `GET /companies/:id/reports/dashboard`'s existing
+   * OWNER-vs-MANAGER scoping shape (TDD §18.2/§5). Fixes the known gap where a MANAGER's list
+   * previously included restaurants they don't manage.
    */
   @Get()
   @Roles('OWNER', 'MANAGER')
-  async listRestaurants(): Promise<RestaurantResponseDto[]> {
-    const restaurants = await this.restaurantsService.list();
+  async listRestaurants(@CurrentUser() user: AuthenticatedUser): Promise<RestaurantResponseDto[]> {
+    const restaurantIds = await this.authorizationService.getAccessibleRestaurantIds(user, user.companyId!);
+    const restaurants = await this.restaurantsService.list(restaurantIds);
     return restaurants.map((r) => plainToInstance(RestaurantResponseDto, r, { excludeExtraneousValues: true }));
   }
 
