@@ -25,8 +25,16 @@ export interface PaymentProviderAdapter {
   createCustomer(company: Company): Promise<{ providerCustomerId: string }>;
   createCheckoutSession(company: Company, plan: AdapterPlanInput): Promise<{ checkoutUrl: string }>;
   cancelSubscription(providerSubscriptionId: string, atPeriodEnd: boolean): Promise<void>;
+  /**
+   * `currentPlan` is the subscription's plan *before* this call (BILLING_FDD §5's
+   * 2026-09-14 revision note) — `RazorpayAdapter` needs it to decide upgrade vs. downgrade
+   * (by `priceAmount`) since Razorpay, unlike Stripe, requires branching
+   * `schedule_change_at` explicitly rather than always prorating immediately. `StripeAdapter`
+   * ignores it: Stripe prorates every plan change immediately regardless of direction.
+   */
   changePlan(
     providerSubscriptionId: string,
+    currentPlan: AdapterPlanInput,
     newPlan: AdapterPlanInput
   ): Promise<{ effectiveAt: Date }>;
   verifyWebhookSignature(rawBody: Buffer, headers: Record<string, string>): boolean;
@@ -45,6 +53,15 @@ export type NormalizedBillingEvent =
       status: string;
       currentPeriodStart: Date;
       currentPeriodEnd: Date;
+      // BILLING_FDD §6/§9 (Phase B2) — optional because a webhook has no companyId of its own
+      // by construction; this is threaded through from the metadata/notes
+      // `createCheckoutSession` (§5/§7) already stamps onto the provider-side subscription
+      // object at creation time (`subscription_data.metadata` for Stripe, `notes` for
+      // Razorpay — see each adapter). Every OTHER event type resolves companyId via the
+      // already-persisted `Subscription.providerSubscriptionId`/`providerCustomerId` instead
+      // (`BillingEventProcessor`'s bootstrap lookup) since by then that row exists — this is
+      // the one event where it doesn't yet.
+      companyId?: string;
     })
   | (NormalizedBillingEventBase & {
       type: 'SUBSCRIPTION_UPDATED';
@@ -82,9 +99,7 @@ export type NormalizedBillingEvent =
       providerPaymentMethodId: string;
     });
 
-/**
- * DI token for whichever `PaymentProviderAdapter` is active. Phase B0 registers `StripeAdapter`
- * directly under this token (single-provider); Phase B1's `PaymentProviderFactory` resolves it
- * per-company instead (BILLING_FDD §5) — that resolution logic is explicitly out of scope here.
- */
-export const PAYMENT_PROVIDER_ADAPTER = 'PAYMENT_PROVIDER_ADAPTER';
+// Phase B0's single-provider DI token (`PAYMENT_PROVIDER_ADAPTER`, binding `StripeAdapter`
+// directly) has been superseded by Phase B1's `PaymentProviderFactory`, which resolves the
+// correct adapter per-company from `Company.paymentProvider` (BILLING_FDD §5) — there is no
+// longer a single "active" adapter to bind a token to.

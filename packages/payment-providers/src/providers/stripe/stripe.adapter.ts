@@ -6,7 +6,7 @@ import {
   AdapterPlanInput,
   NormalizedBillingEvent,
   PaymentProviderAdapter,
-} from './payment-provider.adapter';
+} from '../../payment-provider.adapter';
 
 /**
  * Loosely-typed shape of the `data.object` payload inside a Stripe webhook `Event` — every
@@ -26,6 +26,9 @@ interface StripeWebhookObjectShape {
   currency?: string;
   status_transitions?: { paid_at: number };
   trial_end?: number;
+  // Phase B2 — `subscription_data.metadata` set by `createCheckoutSession` below propagates
+  // onto the real `customer.subscription.created` webhook object as this field.
+  metadata?: Record<string, string>;
 }
 
 /**
@@ -91,7 +94,17 @@ export class StripeAdapter implements PaymentProviderAdapter {
           },
         },
       ],
-      subscription_data: plan.trialDays > 0 ? { trial_period_days: plan.trialDays } : undefined,
+      // `subscription_data.metadata` (distinct from this session's own top-level `metadata`
+      // below) is what actually propagates onto the real Stripe Subscription object Checkout
+      // creates — and from there onto the `customer.subscription.created` webhook payload
+      // (`StripeWebhookObjectShape.metadata` above). Phase B2's `BillingEventProcessor` needs
+      // `companyId` on exactly that event: it's the one event where no `Subscription` row with
+      // a matching `providerSubscriptionId`/`providerCustomerId` exists yet to bootstrap-lookup
+      // company from (every other event type resolves companyId that way instead).
+      subscription_data: {
+        ...(plan.trialDays > 0 ? { trial_period_days: plan.trialDays } : {}),
+        metadata: { companyId: company.id, planId: plan.id },
+      },
       metadata: { companyId: company.id, planId: plan.id },
     });
 
@@ -120,6 +133,10 @@ export class StripeAdapter implements PaymentProviderAdapter {
 
   async changePlan(
     providerSubscriptionId: string,
+    // Unused: Stripe prorates every plan change immediately (`always_invoice` below)
+    // regardless of upgrade/downgrade direction, so unlike `RazorpayAdapter` this adapter
+    // never needs to compare against the subscription's plan before this call.
+    _currentPlan: AdapterPlanInput,
     newPlan: AdapterPlanInput
   ): Promise<{ effectiveAt: Date }> {
     const subscription = await this.stripe.subscriptions.retrieve(providerSubscriptionId);
@@ -188,6 +205,11 @@ export class StripeAdapter implements PaymentProviderAdapter {
           status: obj.status!,
           currentPeriodStart: new Date(obj.current_period_start! * 1000),
           currentPeriodEnd: new Date(obj.current_period_end! * 1000),
+          // Present only when `createCheckoutSession`'s `subscription_data.metadata` made it
+          // onto this object (see that method's doc comment) — absent for a subscription
+          // created some other way (e.g. directly in the Stripe dashboard), which
+          // `BillingEventProcessor` treats as "cannot resolve company" rather than guessing.
+          companyId: obj.metadata?.companyId,
         };
       case 'customer.subscription.updated':
         return {

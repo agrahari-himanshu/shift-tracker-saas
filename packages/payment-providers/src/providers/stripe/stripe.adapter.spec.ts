@@ -76,6 +76,12 @@ describe('StripeAdapter (BILLING_FDD §5/§9 contract, Phase B0)', () => {
       expect.objectContaining({
         mode: 'subscription',
         metadata: { companyId: 'company-1', planId: 'plan-1' },
+        // Phase B2 — must also land on `subscription_data.metadata` so the resulting
+        // `customer.subscription.created` webhook object carries `companyId` (see
+        // `parseWebhookEvent`'s SUBSCRIPTION_CREATED mapping).
+        subscription_data: expect.objectContaining({
+          metadata: { companyId: 'company-1', planId: 'plan-1' },
+        }),
       })
     );
   });
@@ -154,7 +160,7 @@ describe('StripeAdapter (BILLING_FDD §5/§9 contract, Phase B0)', () => {
     const adapter = new StripeAdapter(makeConfig(), stripeClientStub as any);
 
     const before = Date.now();
-    const result = await adapter.changePlan('sub_123', {
+    const result = await adapter.changePlan('sub_123', plan, {
       ...plan,
       key: 'ENTERPRISE',
     });
@@ -223,6 +229,7 @@ describe('StripeAdapter (BILLING_FDD §5/§9 contract, Phase B0)', () => {
             status: 'trialing',
             current_period_start: 1700000000,
             current_period_end: 1700100000,
+            metadata: { companyId: 'company-1', planId: 'plan-1' },
           },
         },
       });
@@ -240,7 +247,31 @@ describe('StripeAdapter (BILLING_FDD §5/§9 contract, Phase B0)', () => {
         status: 'trialing',
         currentPeriodStart: new Date(1700000000 * 1000),
         currentPeriodEnd: new Date(1700100000 * 1000),
+        companyId: 'company-1',
       });
+    });
+
+    it('customer.subscription.created -> SUBSCRIPTION_CREATED with companyId undefined when no metadata is present (e.g. a subscription created outside our own checkout flow)', () => {
+      const stripeClientStub = stubWithEvent({
+        id: 'evt_1b',
+        type: 'customer.subscription.created',
+        data: {
+          object: {
+            id: 'sub_1',
+            customer: 'cus_1',
+            status: 'trialing',
+            current_period_start: 1700000000,
+            current_period_end: 1700100000,
+          },
+        },
+      });
+      const adapter = new StripeAdapter(makeConfig(), stripeClientStub as any);
+
+      const result = adapter.parseWebhookEvent(Buffer.from('{}'), {
+        'stripe-signature': 'sig',
+      });
+
+      expect((result as { companyId?: string }).companyId).toBeUndefined();
     });
 
     it('customer.subscription.updated -> SUBSCRIPTION_UPDATED', () => {
