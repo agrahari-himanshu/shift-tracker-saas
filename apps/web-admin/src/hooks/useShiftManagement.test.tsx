@@ -20,7 +20,12 @@ vi.mock('../services/schedulesAiService', () => ({
   schedulesAiService: { generate: vi.fn(), publish: vi.fn() },
 }));
 vi.mock('../services/apiClient', () => ({
-  wsClient: { on: vi.fn(), off: vi.fn() },
+  wsClient: {
+    on: vi.fn(),
+    off: vi.fn(),
+    joinRestaurant: vi.fn().mockResolvedValue(undefined),
+    leaveRestaurant: vi.fn(),
+  },
 }));
 
 const publishedShift = {

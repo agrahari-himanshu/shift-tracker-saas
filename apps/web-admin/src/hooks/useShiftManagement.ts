@@ -12,6 +12,11 @@ interface ScheduleAiJobCompletedPayload {
   shiftCount: number;
 }
 
+interface ScheduleAiJobFailedPayload {
+  restaurantId: string;
+  jobId: string;
+}
+
 interface ShiftPublishedPayload {
   restaurantId: string;
 }
@@ -90,13 +95,27 @@ export function useShiftManagement(restaurantId: string) {
       setWsEventCount((count) => count + 1);
       toast.show(`AI schedule draft ready — ${payload.shiftCount} shift(s) to review.`, 'info');
     };
+    // `schedule.ai_job.failed` (backend RealtimeGateway) — the AI job permanently failed.
+    // Clear whatever "generating…" state is currently held (`isGenerating`/`activeJobId`) so the
+    // "Generate with AI" action becomes available again, and surface the failure via the same
+    // `useToast` mechanism `useTimeTracking.ts`'s `handleWeeklyCapAlert` uses, but with the
+    // `'error'` variant since — unlike a weekly-cap breach — this is not a non-blocking
+    // visibility signal, it's an action that did not complete.
+    const handleJobFailed = (payload: ScheduleAiJobFailedPayload) => {
+      if (payload.restaurantId !== restaurantId) return;
+      setIsGenerating(false);
+      setActiveJobId(null);
+      toast.show('AI schedule generation failed. Please try again.', 'error');
+    };
 
     wsClient.on<ShiftPublishedPayload>('shift.published', handlePublished);
     wsClient.on<ScheduleAiJobCompletedPayload>('schedule.ai_job.completed', handleJobCompleted);
+    wsClient.on<ScheduleAiJobFailedPayload>('schedule.ai_job.failed', handleJobFailed);
 
     return () => {
       wsClient.off('shift.published', handlePublished);
       wsClient.off('schedule.ai_job.completed', handleJobCompleted);
+      wsClient.off('schedule.ai_job.failed', handleJobFailed);
     };
   }, [restaurantId, toast]);
 

@@ -44,7 +44,11 @@ describe('DeviceManagementView', () => {
     (deviceService.listDevices as ReturnType<typeof vi.fn>).mockResolvedValue(devices);
     (deviceService.generateEnrollmentCode as ReturnType<typeof vi.fn>).mockResolvedValue({
       code: '482913',
-      expiresAt: '2026-09-08T12:10:00.000Z',
+      // Must be in the future relative to whenever this test actually runs — a
+      // hardcoded past timestamp makes `useCountdown` report `isExpired: true`
+      // on mount, which immediately fires `onExpire` and clears the code before
+      // the assertion below can observe it (root cause of this test's flake).
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
     });
     renderView();
     await screen.findByText(/Device d1/);

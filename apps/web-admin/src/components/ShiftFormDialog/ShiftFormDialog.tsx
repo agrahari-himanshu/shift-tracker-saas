@@ -1,13 +1,13 @@
 import { memo } from 'react';
-import { Controller } from 'react-hook-form';
+import { Controller, useWatch } from 'react-hook-form';
 import { Dialog, DialogContent, DialogTitle } from '@mui/material';
 import { Button, DatePickerInput, Dropdown, TimePicker, useFormValidationState } from '@shift-tracker/ui';
-import { Actions, Fields } from './ShiftFormDialog.styles';
+import { HourCapAdvisory, Actions, Fields } from './ShiftFormDialog.styles';
 import { shiftFormSchema, ShiftFormValues } from './shiftFormSchema';
 
 export interface ShiftFormDialogProps {
   open: boolean;
-  staffList: { id: string; name: string }[];
+  staffList: { id: string; name: string; weeklyHourCap?: number | null }[];
   initialValues?: Partial<ShiftFormValues>;
   isSubmitting: boolean;
   onSubmit: (values: ShiftFormValues) => void;
@@ -29,10 +29,16 @@ export const ShiftFormDialog = memo(function ShiftFormDialog({
   const { control, handleSubmit, formState } = useFormValidationState<ShiftFormValues>(shiftFormSchema, {
     values: { staffId: '', date: '', startTime: '', endTime: '', ...initialValues },
   });
+  const selectedStaffId = useWatch({ control, name: 'staffId' });
 
   if (!open) return null;
 
   const submit = handleSubmit((values) => onSubmit(values));
+
+  // Advisory only (TDD §8.5) — `Staff.weeklyHourCap` is a visibility signal to a manager when
+  // scheduling, never a hard block on what can actually be scheduled/paid.
+  const selectedStaff = staffList.find((staff) => staff.id === selectedStaffId);
+  const weeklyHourCap = selectedStaff?.weeklyHourCap;
 
   return (
     <Dialog open={open} onClose={onCancel}>
@@ -53,6 +59,12 @@ export const ShiftFormDialog = memo(function ShiftFormDialog({
               />
             )}
           />
+          {weeklyHourCap != null ? (
+            <HourCapAdvisory variant="caption">
+              {selectedStaff?.name} has a {weeklyHourCap}-hour weekly cap. Scheduling beyond it is still allowed —
+              this is a visibility signal only.
+            </HourCapAdvisory>
+          ) : null}
           <Controller
             name="date"
             control={control}

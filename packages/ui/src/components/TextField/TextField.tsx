@@ -40,6 +40,7 @@ export const TextField = memo(function TextField({
       error={Boolean(error)}
       helperText={error}
       fullWidth
+      size="small"
     />
   );
 });

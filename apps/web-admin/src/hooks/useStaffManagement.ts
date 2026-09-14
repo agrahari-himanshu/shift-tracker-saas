@@ -1,33 +1,34 @@
-import { useCallback, useEffect } from 'react';
-import type { CreateStaffRequestDto, UpdateStaffRequestDto } from '@shift-tracker/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDebouncedValue } from '@shift-tracker/ui';
+import type { CreateStaffRequestDto, StaffResponseDto, UpdateStaffRequestDto } from '@shift-tracker/types';
 import { useStaffContext } from '../contexts/StaffContext';
 import { staffService } from '../services/staffService';
 import { wsClient } from '../services/apiClient';
+
+interface StaffUpdatedPayload {
+  restaurantId: string;
+  staffId: string;
+}
 
 /**
  * Composed hook (frontend TDD §4.2) — owns fetch-on-mount and the create/update/
  * delete round trip for `Staff` scoped to a single `restaurantId`.
  *
- * Known gap vs. the domain/WS-event table (`StaffContext` <-> `staff.updated`):
- * this hook does NOT subscribe to the `staff.updated` WS event. Doing so
- * correctly requires debouncing same-type WS events (~250ms) via
- * `useDebouncedValue`, which does not exist yet in `packages/ui/src/hooks`
- * (only `useDisclosure`, `useFormValidationState`, `usePagination`,
- * `useSortableColumns` are exported). Per the executor's instructions, this is
- * flagged as a blocker rather than worked around with an ad hoc, undebounced
- * subscription — that would violate the "raw contexts debounce same-type WS
- * events" invariant on its own. `createStaff`/`updateStaff`/`deleteStaff` all
- * refetch after their own mutation, so the list stays correct for
- * this-tab-initiated changes; only cross-tab/cross-device `staff.updated`
- * pushes are not yet reflected live.
+ * Now subscribes to the `staff.updated` WS event (`StaffContext` <-> `staff.updated`
+ * per the domain/WS-event table), debounced ~250ms via `useDebouncedValue`
+ * (frontend TDD §7.4) into a single refetch — the same shape `useShiftManagement`/
+ * `useTimeTracking` already use. This resolves the gap flagged previously: this
+ * hook was blocked on `useDebouncedValue`, which now exists in `packages/ui/src/hooks`.
  *
- * The `join_restaurant`/`leave_restaurant` room lifecycle below is wired up anyway even though
- * this hook has no `staff.updated` subscriber yet — joining is what makes the room membership
- * exist server-side the moment a `staff.updated` handler is eventually added here, and it's
- * this hook's own `restaurantId` scope regardless of what it currently listens for.
+ * `createStaff`/`updateStaff`/`deleteStaff` apply an optimistic update to local
+ * state immediately (no longer a refetch-on-mutation), and only fall back to a
+ * `refetch()` to reconcile with the server if the mutation itself fails.
  */
 export function useStaffManagement(restaurantId: string) {
   const { staffList, setStaffList, isLoading, setIsLoading } = useStaffContext();
+  const [wsEventCount, setWsEventCount] = useState(0);
+  const debouncedWsEventCount = useDebouncedValue(wsEventCount, 250);
+  const isFirstDebounceTick = useRef(true);
 
   const refetch = useCallback(async () => {
     setIsLoading(true);
@@ -44,6 +45,14 @@ export function useStaffManagement(restaurantId: string) {
   }, [refetch]);
 
   useEffect(() => {
+    if (isFirstDebounceTick.current) {
+      isFirstDebounceTick.current = false;
+      return;
+    }
+    refetch();
+  }, [debouncedWsEventCount, refetch]);
+
+  useEffect(() => {
     wsClient.joinRestaurant(restaurantId).catch((err) => {
       console.warn(`Failed to join restaurant room "${restaurantId}" for staff updates.`, err);
     });
@@ -52,36 +61,62 @@ export function useStaffManagement(restaurantId: string) {
     };
   }, [restaurantId]);
 
+  useEffect(() => {
+    const handleUpdated = (payload: StaffUpdatedPayload) => {
+      if (payload.restaurantId !== restaurantId) return;
+      setWsEventCount((count) => count + 1);
+    };
+
+    wsClient.on<StaffUpdatedPayload>('staff.updated', handleUpdated);
+
+    return () => {
+      wsClient.off('staff.updated', handleUpdated);
+    };
+  }, [restaurantId]);
+
   const createStaff = useCallback(
     async (body: CreateStaffRequestDto) => {
-      await staffService.createStaff(restaurantId, body);
-      await refetch();
+      const created = await staffService.createStaff(restaurantId, body);
+      setStaffList((previous) => [...previous, created]);
     },
-    [restaurantId, refetch],
+    [restaurantId, setStaffList],
   );
 
   const updateStaff = useCallback(
     async (staffId: string, body: UpdateStaffRequestDto) => {
-      await staffService.updateStaff(restaurantId, staffId, body);
-      await refetch();
-    },
-    [restaurantId, refetch],
-  );
-
-  const deleteStaff = useCallback(
-    async (staffId: string) => {
-      const previous = staffList;
-      setStaffList(previous.filter((staff) => staff.id !== staffId));
+      setStaffList((current) =>
+        current.map((staff) => (staff.id === staffId ? ({ ...staff, ...body } as StaffResponseDto) : staff)),
+      );
       try {
-        await staffService.deleteStaff(restaurantId, staffId);
-        await refetch();
+        const updated = await staffService.updateStaff(restaurantId, staffId, body);
+        setStaffList((current) => current.map((staff) => (staff.id === staffId ? updated : staff)));
       } catch (error) {
-        // Revert the optimistic removal by refetching the confirmed server state.
+        // Revert by re-deriving truth from the server rather than restoring a
+        // closure-captured pre-mutation snapshot — a debounced `staff.updated`
+        // WS refetch may have landed fresher state in between the optimistic
+        // mutation and this failure, and a snapshot restore would silently
+        // clobber it.
         await refetch();
         throw error;
       }
     },
-    [restaurantId, staffList, setStaffList, refetch],
+    [restaurantId, setStaffList, refetch],
+  );
+
+  const deleteStaff = useCallback(
+    async (staffId: string) => {
+      setStaffList((current) => current.filter((staff) => staff.id !== staffId));
+      try {
+        await staffService.deleteStaff(restaurantId, staffId);
+      } catch (error) {
+        // Same rationale as updateStaff's catch: revert via refetch, not a
+        // stale closure snapshot, so a concurrent WS-triggered refetch isn't
+        // discarded.
+        await refetch();
+        throw error;
+      }
+    },
+    [restaurantId, setStaffList, refetch],
   );
 
   return { staffList, isLoading, createStaff, updateStaff, deleteStaff, refetch };

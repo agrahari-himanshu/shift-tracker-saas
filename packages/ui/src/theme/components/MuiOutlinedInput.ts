@@ -32,7 +32,7 @@ export const MuiOutlinedInput = {
     },
     input: {
       padding: '8px 12px',
-      height: '24px',
+      lineHeight: '1.4375em',
       color: marineColors.black,
       '&::placeholder': {
         color: marineColors.darkGray,
