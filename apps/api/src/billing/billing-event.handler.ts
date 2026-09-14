@@ -1,22 +1,14 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { Queue, Worker } from 'bullmq';
+import { Injectable } from '@nestjs/common';
+import { Prisma, PaymentProvider, Subscription, SubscriptionStatus } from '@prisma/client';
+import { BillingEventHandlers } from '@shift-tracker/queue';
 import { PinoLogger } from 'nestjs-pino';
-import { Prisma, PaymentProvider, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { runWithTenantContext } from '../common/tenant/tenant-context';
 import { bootstrapLookup } from '../common/prisma/bootstrap-lookup';
 import { RedisService, FeatureFlagCacheService } from '@shift-tracker/cache';
 import { NotificationsService } from '../notifications/notifications.service';
+import { AuditLogService } from '../audit-log/audit-log.service';
 import { NormalizedBillingEvent } from '@shift-tracker/payment-providers';
-import {
-  BILLING_EVENT_QUEUE,
-  ProcessBillingEventJobData,
-  TrialExpiryScanJobData,
-  PROCESS_EVENT_JOB_NAME,
-  TRIAL_EXPIRY_SCAN_JOB_NAME,
-  TRIAL_EXPIRY_SCAN_INTERVAL_MS,
-} from './billing-event.queue';
 
 /** BILLING_FDD §7's four-value vocabulary is fixed; each provider's own, finer-grained status
  * strings have to collapse onto it. Documented default mapping (not TDD/FDD-fixed) — flagged in
@@ -91,11 +83,8 @@ const LIVE_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
 ];
 
 /**
- * BILLING_FDD §6/§7/§8/§9 (Phase B2) — the queued reaction to every verified, non-duplicate
- * webhook delivery `BillingWebhooksController` inserts a `BillingEvent` row for, plus the
- * trial-expiry notification nudge (§7). One Queue+Worker, dispatched on `job.name`, mirroring
- * `AbandonedShiftProcessor`'s shape exactly (see `billing-event.queue.ts`'s doc comment for why
- * this isn't two separate queues).
+ * Business-logic implementation of `BillingEventHandlers`, injected into `BillingEventProcessor`
+ * (from `@shift-tracker/queue`) via `BILLING_EVENT_HANDLERS` in `BillingModule`.
  *
  * Company resolution (the piece BILLING_FDD doesn't spell out at the webhook-payload level):
  *  - `SUBSCRIPTION_CREATED` carries `companyId` directly (threaded through via
@@ -107,64 +96,20 @@ const LIVE_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
  *    for Invite/DeviceEnrollmentCode/Device (`bootstrapLookup()`, `subscription_bootstrap_lookup`
  *    RLS policy) — not a new mechanism, a fourth instance of an existing one.
  *
- * `runGenerate`-style public methods (`processEvent`/`runTrialExpiryScan`) so tests can invoke
- * them directly and deterministically, same reasoning as `AbandonedShiftProcessor`.
+ * `processEvent`/`runTrialExpiryScan` are exposed as public methods so tests can invoke them
+ * directly and deterministically, same reasoning as `AbandonedShiftHandler`.
  */
 @Injectable()
-export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
-  private queue?: Queue<ProcessBillingEventJobData | TrialExpiryScanJobData>;
-  private worker?: Worker<ProcessBillingEventJobData | TrialExpiryScanJobData>;
-
+export class BillingEventHandler implements BillingEventHandlers {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly featureFlagCache: FeatureFlagCacheService,
     private readonly notifications: NotificationsService,
-    private readonly config: ConfigService,
+    private readonly auditLogService: AuditLogService,
     private readonly logger: PinoLogger,
   ) {
-    this.logger.setContext('BillingEventProcessor');
-  }
-
-  onModuleInit() {
-    const connection = { url: this.config.get<string>('REDIS_URL', 'redis://localhost:6379') };
-    this.queue = new Queue(BILLING_EVENT_QUEUE, { connection });
-    this.worker = new Worker(
-      BILLING_EVENT_QUEUE,
-      async (job) => {
-        if (job.name === PROCESS_EVENT_JOB_NAME) {
-          await this.processEvent((job.data as ProcessBillingEventJobData).billingEventId);
-        } else if (job.name === TRIAL_EXPIRY_SCAN_JOB_NAME) {
-          await this.runTrialExpiryScan();
-        }
-      },
-      { connection },
-    );
-    this.worker.on('failed', (job, err) => {
-      // TDD §12's BullMQ failure-mode rule: a queue failure delays this job, it never fails the
-      // webhook HTTP request (already acked 200 by the time this runs).
-      this.logger.error({ err, jobId: job?.id }, 'billing-events job failed');
-    });
-
-    this.queue
-      .add(
-        TRIAL_EXPIRY_SCAN_JOB_NAME,
-        {},
-        { repeat: { every: TRIAL_EXPIRY_SCAN_INTERVAL_MS }, jobId: TRIAL_EXPIRY_SCAN_JOB_NAME },
-      )
-      .catch((err) => this.logger.error({ err }, 'failed to schedule trial-expiry-scan repeatable job'));
-  }
-
-  async onModuleDestroy() {
-    await this.worker?.close();
-    await this.queue?.close();
-  }
-
-  /** Enqueued by `BillingWebhooksController` immediately after a non-duplicate `BillingEvent`
-   * insert. `jobId: billingEventId` is a second, BullMQ-level idempotency layer on top of the
-   * `(provider, providerEventId)` DB unique constraint — belt-and-suspenders, not a replacement. */
-  async enqueueProcessEvent(billingEventId: string): Promise<void> {
-    await this.queue?.add(PROCESS_EVENT_JOB_NAME, { billingEventId }, { jobId: billingEventId });
+    this.logger.setContext('BillingEventHandler');
   }
 
   /**
@@ -182,39 +127,47 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
 
     switch (event.type) {
       case 'SUBSCRIPTION_CREATED':
-        await this.handleSubscriptionCreated(billingEvent.id, billingEvent.provider, event);
+        await this.handleSubscriptionCreated(billingEvent.id, billingEvent.provider, billingEvent.providerEventId, event);
         return;
       case 'SUBSCRIPTION_UPDATED':
-        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (companyId, subscriptionId) => {
-          await this.prisma.subscription.update({
-            where: { id: subscriptionId },
-            data: {
-              status: mapProviderStatus(billingEvent.provider, event.status!),
+        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (subscription) => {
+          const newStatus = mapProviderStatus(billingEvent.provider, event.status!);
+          await this.updateSubscriptionStatusAudited(
+            subscription,
+            {
+              status: newStatus,
               currentPeriodStart: new Date(event.currentPeriodStart!),
               currentPeriodEnd: new Date(event.currentPeriodEnd!),
               cancelAtPeriodEnd: Boolean(event.cancelAtPeriodEnd),
             },
-          });
-          await this.invalidateFeatureFlagCache(companyId);
+            newStatus,
+            billingEvent.provider,
+            billingEvent.providerEventId,
+          );
+          await this.invalidateFeatureFlagCache(subscription.companyId);
         });
         return;
       case 'SUBSCRIPTION_CANCELED':
-        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (companyId, subscriptionId) => {
+        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (subscription) => {
           // BILLING_FDD §8 — the FREE-tier degrade itself needs no extra code here beyond
           // persisting CANCELED: `BillingPlanContextResolver.getActivePlanContext` only
           // matches `Subscription` rows in `LIVE_SUBSCRIPTION_STATUSES`, so a CANCELED row
           // simply stops matching and `FeatureFlagService` falls through to FREE's
           // `featureKeys` on its next (post-cache-invalidation) read. No `Restaurant`/`Staff`/
           // `Shift`/`TimeLog` row is touched.
-          await this.prisma.subscription.update({
-            where: { id: subscriptionId },
-            data: { status: SubscriptionStatus.CANCELED },
-          });
-          await this.invalidateFeatureFlagCache(companyId);
+          await this.updateSubscriptionStatusAudited(
+            subscription,
+            { status: SubscriptionStatus.CANCELED },
+            SubscriptionStatus.CANCELED,
+            billingEvent.provider,
+            billingEvent.providerEventId,
+          );
+          await this.invalidateFeatureFlagCache(subscription.companyId);
         });
         return;
       case 'INVOICE_PAID':
-        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (companyId, subscriptionId) => {
+        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (subscription) => {
+          const { companyId, id: subscriptionId } = subscription;
           const paidAt = new Date(event.paidAt!);
           await this.prisma.invoice.upsert({
             where: { provider_providerInvoiceId: { provider: billingEvent.provider, providerInvoiceId: event.providerInvoiceId! } },
@@ -228,7 +181,7 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
               status: 'PAID',
               // BILLING_FDD §4's Invoice model has no separate "invoice created" webhook event
               // in our 7-member NormalizedBillingEvent union to source a real `issuedAt` from —
-              // `paidAt` is used for both on this path (documented assumption, not a fabricated
+              // `paidAt` is used for both on this path (documented assumption, not a synthesized
               // distinct value: for a paid invoice the two are the same real event in practice).
               issuedAt: paidAt,
               paidAt,
@@ -238,9 +191,10 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
         });
         return;
       case 'INVOICE_PAYMENT_FAILED':
-        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (companyId, _subscriptionId) => {
+        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (subscription) => {
+          const { companyId } = subscription;
           // BILLING_FDD §14/§8 — this normalized event carries no `amount`/`currency` (unlike
-          // INVOICE_PAID), so a *new* Invoice row can't be created here without fabricating a
+          // INVOICE_PAID), so a *new* Invoice row can't be created here without synthesizing a
           // required field. Only an already-existing row (from a prior INVOICE_PAID/created
           // event for the same providerInvoiceId) gets marked FAILED; if none exists, this is
           // logged and left as a flagged gap rather than guessed at (see final report).
@@ -251,7 +205,7 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
           if (updated.count === 0) {
             this.logger.warn(
               { provider: billingEvent.provider, providerInvoiceId: event.providerInvoiceId },
-              'INVOICE_PAYMENT_FAILED: no existing Invoice row to mark FAILED (amount/currency not present on this event; not fabricating one)',
+              'INVOICE_PAYMENT_FAILED: no existing Invoice row to mark FAILED (amount/currency not present on this event; not synthesizing one)',
             );
           }
           // BILLING_FDD §8 explicitly rules out layering our own grace period/retry-count on
@@ -268,8 +222,8 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
         });
         return;
       case 'TRIAL_WILL_END':
-        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (companyId) => {
-          const company = await this.prisma.company.findUnique({ where: { id: companyId } });
+        await this.withResolvedSubscription(billingEvent.id, event.providerSubscriptionId!, async (subscription) => {
+          const company = await this.prisma.company.findUnique({ where: { id: subscription.companyId } });
           const owner = company ? await this.prisma.user.findUnique({ where: { id: company.ownerUserId } }) : null;
           if (owner) {
             await this.notifications.send('trial-will-end', owner.email, {
@@ -282,18 +236,18 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
         await this.withResolvedSubscription(
           billingEvent.id,
           event.providerCustomerId!,
-          async (_companyId) => {
+          async (_subscription) => {
             // BILLING_FDD §4's `PaymentMethod` requires non-null `brand`/`last4`, but
             // `PAYMENT_METHOD_UPDATED` only carries `providerCustomerId`/`providerPaymentMethodId`
             // — neither adapter's normalized shape includes brand/last4 (that would need an
             // extra provider API call this event doesn't require of the adapter today).
-            // Fabricating a placeholder brand/last4 would violate "one real value per record,
+            // Synthesizing a placeholder brand/last4 would violate "one real value per record,
             // never hidden" (FDD §1/§6) the moment a UI displayed it as if it were real card
             // data. Flagged as a gap in the final report rather than guessed at; this event is
             // acknowledged (marked processed) with no `PaymentMethod` row written.
             this.logger.warn(
               { providerPaymentMethodId: event.providerPaymentMethodId },
-              'PAYMENT_METHOD_UPDATED: no brand/last4 on the normalized event; not writing a PaymentMethod row with fabricated card display data',
+              'PAYMENT_METHOD_UPDATED: no brand/last4 on the normalized event; not writing a PaymentMethod row with synthesized card display data',
             );
           },
         );
@@ -309,12 +263,15 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
    * Shared "resolve companyId + Subscription.id from a provider id via bootstrap lookup, then
    * run `fn` inside that company's tenant context, then mark the BillingEvent processed" flow
    * — every event type except SUBSCRIPTION_CREATED (which already has `companyId` on the event
-   * itself, see `handleSubscriptionCreated`) goes through this.
+   * itself, see `handleSubscriptionCreated`) goes through this. `fn` receives the full,
+   * pre-write `Subscription` row (not just its ids) so a caller that's about to overwrite
+   * `status` (BILLING_FDD §8 revision note 2026-09-14) has the "before" value available without
+   * a second read.
    */
   private async withResolvedSubscription(
     billingEventId: string,
     providerLookupValue: string,
-    fn: (companyId: string, subscriptionId: string) => Promise<void>,
+    fn: (subscription: Subscription) => Promise<void>,
   ): Promise<void> {
     if (!providerLookupValue) {
       this.logger.error({ billingEventId }, 'withResolvedSubscription: event carries no provider id to resolve company from');
@@ -335,13 +292,52 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
       this.logger.error({ billingEventId, providerLookupValue }, 'withResolvedSubscription: no matching Subscription row — cannot resolve company');
       return;
     }
-    await runWithTenantContext({ companyId: subscription.companyId }, () => fn(subscription.companyId, subscription.id));
+    await runWithTenantContext({ companyId: subscription.companyId }, () => fn(subscription));
     await this.markProcessed(billingEventId, subscription.companyId);
+  }
+
+  /**
+   * BILLING_FDD §8 revision note (2026-09-14, product-owner) — every webhook-driven
+   * `Subscription.status` write must produce an `AuditLog` row in the SAME transaction as the
+   * status write, and only when the status actually changed (never on a no-op update, to avoid
+   * audit noise). Mirrors `AbandonedShiftHandler.runAlertScan`/`runAutoClose`'s exact pattern:
+   * build the update op, and only batch it with `AuditLogService.buildRecordOp`'s op into an
+   * array-form `$transaction` when `before !== after`; otherwise just await the update alone.
+   */
+  private async updateSubscriptionStatusAudited(
+    subscription: Subscription,
+    data: Prisma.SubscriptionUpdateInput,
+    newStatus: SubscriptionStatus,
+    provider: PaymentProvider,
+    providerEventId: string,
+  ): Promise<void> {
+    const updateOp = this.prisma.subscription.update({ where: { id: subscription.id }, data });
+    if (newStatus === subscription.status) {
+      await updateOp;
+      return;
+    }
+    await this.prisma.$transaction([
+      updateOp,
+      this.auditLogService.buildRecordOp({
+        companyId: subscription.companyId,
+        actorUserId: null,
+        action: 'billing.subscription_status_changed',
+        entityType: 'Subscription',
+        entityId: subscription.id,
+        metadata: {
+          before: subscription.status,
+          after: newStatus,
+          provider,
+          providerEventId,
+        },
+      }),
+    ]);
   }
 
   private async handleSubscriptionCreated(
     billingEventId: string,
     provider: PaymentProvider,
+    providerEventId: string,
     event: Extract<StoredNormalizedEvent, { type: 'SUBSCRIPTION_CREATED' }>,
   ): Promise<void> {
     const companyId = event.companyId;
@@ -359,9 +355,18 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
         return;
       }
       const mappedStatus = mapProviderStatus(provider, event.status!);
-      await this.prisma.subscription.updateMany({
+      // `updateMany` (the previous shape) has no way to read each matched row's pre-write
+      // status, and the audit requirement needs exactly that — read the matching rows first
+      // (same "read the before-state before opening the $transaction" precedent as
+      // `AbandonedShiftHandler.runAutoClose`), then replace the bulk update with one `update`
+      // op per row, each paired with an `AuditLog` op only when that row's status is actually
+      // changing, all batched into a single `$transaction` so the writes and their audit rows
+      // commit together.
+      const matching = await this.prisma.subscription.findMany({
         where: { companyId, status: { in: LIVE_SUBSCRIPTION_STATUSES } },
-        data: {
+      });
+      if (matching.length > 0) {
+        const data: Prisma.SubscriptionUpdateInput = {
           providerCustomerId: event.providerCustomerId,
           providerSubscriptionId: event.providerSubscriptionId,
           status: mappedStatus,
@@ -371,8 +376,25 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
           // "trialing" here either (FDD §1/§6's "one real value" principle) — clear it rather
           // than leave a stale trialEndsAt from the signup-time estimate.
           ...(mappedStatus !== SubscriptionStatus.TRIALING ? { trialEndsAt: null } : {}),
-        },
-      });
+        };
+        const ops: unknown[] = [];
+        for (const sub of matching) {
+          ops.push(this.prisma.subscription.update({ where: { id: sub.id }, data }));
+          if (sub.status !== mappedStatus) {
+            ops.push(
+              this.auditLogService.buildRecordOp({
+                companyId,
+                actorUserId: null,
+                action: 'billing.subscription_status_changed',
+                entityType: 'Subscription',
+                entityId: sub.id,
+                metadata: { before: sub.status, after: mappedStatus, provider, providerEventId },
+              }),
+            );
+          }
+        }
+        await this.prisma.$transaction(ops as []);
+      }
       await this.invalidateFeatureFlagCache(companyId);
     });
     await this.markProcessed(billingEventId, companyId);
@@ -402,7 +424,7 @@ export class BillingEventProcessor implements OnModuleInit, OnModuleDestroy {
   /**
    * BILLING_FDD §7 (Phase B2) — hourly nudge, not a status transition (see this class's doc
    * comment: status transitions are provider-webhook-driven only). Iterates per-company via
-   * `runWithTenantContext`, same reasoning as `AbandonedShiftProcessor.runAlertScan` — `Subscription`
+   * `runWithTenantContext`, same reasoning as `AbandonedShiftHandler.runAlertScan` — `Subscription`
    * is tenant-scoped and this system job has no request-bound tenant context of its own.
    *
    * Idempotency (never re-notify the same company every hour once past `trialEndsAt`) is

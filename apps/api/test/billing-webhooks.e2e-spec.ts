@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { StripeAdapter } from '@shift-tracker/payment-providers';
-import { BillingEventProcessor } from '../src/billing/billing-event.processor';
+import { BillingEventProcessor } from '@shift-tracker/queue';
 
 /**
  * BILLING_FDD §6/§12's named webhook-idempotency test: "replaying an identical payload twice

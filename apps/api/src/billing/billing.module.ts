@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { CacheModule } from '@shift-tracker/cache';
 import { RateLimiterService } from '@shift-tracker/rate-limiter';
 import { PrismaModule } from '../common/prisma/prisma.module';
+import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { StripeAdapter, RazorpayAdapter } from '@shift-tracker/payment-providers';
 import { PaymentProviderFactory } from './payment-provider.factory';
@@ -10,7 +11,9 @@ import { BillingPlanContextResolver } from './billing-plan-context.resolver';
 import { BillingService } from './billing.service';
 import { CompanyCreatedListener } from './company-created.listener';
 import { BillingWebhooksController } from './billing-webhooks.controller';
-import { BillingEventProcessor } from './billing-event.processor';
+import { BillingController } from './billing.controller';
+import { BILLING_EVENT_HANDLERS, BillingEventProcessor } from '@shift-tracker/queue';
+import { BillingEventHandler } from './billing-event.handler';
 
 /**
  * BILLING_FDD §9 (Phase B1). Per-company provider selection: `StripeAdapter`/`RazorpayAdapter`
@@ -27,13 +30,15 @@ import { BillingEventProcessor } from './billing-event.processor';
  */
 @Module({
   // CacheModule: `RateLimiterService`'s Redis-backed `throttle:billing-webhook:<provider>`
-  // counter (`BillingWebhooksController`) and `BillingEventProcessor`'s `RedisService`/
+  // counter (`BillingWebhooksController`) and `BillingEventHandler`'s `RedisService`/
   // `FeatureFlagCacheService` use (trial-expiry-notified idempotency marker, feature-flag
   // cache invalidation on lapse). NotificationsModule: `NotificationsService`, reused as-is
   // for the 'trial-will-end'/'invoice-payment-failed' templates (BILLING_FDD §7/§8, Phase B2)
-  // rather than a second billing-owned email mechanism.
-  imports: [PrismaModule, CacheModule, NotificationsModule, ConfigModule],
-  controllers: [BillingWebhooksController],
+  // rather than a second billing-owned email mechanism. AuthModule: provides
+  // JwtAuthGuard/TenantGuard/RolesGuard/AuthorizationService for `BillingController`'s guard
+  // stack (Phase B3) — same reason `RestaurantsModule`/`CompaniesModule` import it.
+  imports: [PrismaModule, CacheModule, NotificationsModule, ConfigModule, AuthModule],
+  controllers: [BillingWebhooksController, BillingController],
   providers: [
     StripeAdapter,
     RazorpayAdapter,
@@ -41,6 +46,8 @@ import { BillingEventProcessor } from './billing-event.processor';
     BillingPlanContextResolver,
     BillingService,
     CompanyCreatedListener,
+    BillingEventHandler,
+    { provide: BILLING_EVENT_HANDLERS, useExisting: BillingEventHandler },
     BillingEventProcessor,
     RateLimiterService,
   ],

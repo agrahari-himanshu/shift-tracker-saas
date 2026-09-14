@@ -4,7 +4,7 @@ import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { tenantContextStorage } from '../src/common/tenant/tenant-context';
 import { GEMINI_SCHEDULE_CLIENT, GeminiScheduleClient } from '../src/schedules-ai/gemini-schedule-client';
-import { AbandonedShiftProcessor } from '../src/timelogs/abandoned-shift.processor';
+import { AbandonedShiftHandler } from '../src/timelogs/abandoned-shift.handler';
 
 /**
  * TDD §11/§12/§15 (`ai-schedule-abuse.e2e-spec.ts`, resolves review finding #7) —
@@ -144,9 +144,12 @@ describe('ai-schedule-abuse (e2e)', () => {
       });
 
       // TDD §12's 2026-09-08 revision note: draft-batch cleanup runs on the shared `timelogs`
-      // housekeeping Worker (`AbandonedShiftProcessor`), not a dedicated `schedules-ai` Worker.
-      const processor = app.get(AbandonedShiftProcessor);
-      await processor.runAiDraftCleanup();
+      // housekeeping Worker (`AbandonedShiftProcessor`, from `@shift-tracker/queue`), not a
+      // dedicated `schedules-ai` Worker — the actual cleanup logic is delegated to
+      // `AbandonedShiftHandler`, which this test invokes directly (same "call the handler
+      // method directly, deterministically" pattern used elsewhere in this suite).
+      const handler = app.get(AbandonedShiftHandler);
+      await handler.runAiDraftCleanup();
 
       const [stale, fresh, published] = await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
         return Promise.all([

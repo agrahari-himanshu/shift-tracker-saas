@@ -29,9 +29,9 @@ import { SchedulesAiService } from './schedules-ai.service';
  *
  * Generation is deliberately NOT wrapped in `AuditLogInterceptor`/`@Audit(...)` — no `Shift` row
  * exists yet when this handler returns (the batch is written asynchronously by
- * `AiScheduleProcessor.runGenerate`), so there is nothing yet to audit at this point; the
- * processor itself calls `AuditLogService.record(...)` directly once the batch is actually
- * written, mirroring `AbandonedShiftProcessor`'s system-initiated-write pattern. Publish DOES go
+ * `AiScheduleHandler.runGenerate`), so there is nothing yet to audit at this point; the
+ * handler itself calls `AuditLogService.record(...)` directly once the batch is actually
+ * written, mirroring `AbandonedShiftHandler`'s system-initiated-write pattern. Publish DOES go
  * through the interceptor — it's a real, synchronous write this handler performs.
  */
 @ApiTags('schedules-ai')

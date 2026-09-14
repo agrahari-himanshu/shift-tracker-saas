@@ -5,8 +5,8 @@ import { createTestApp, resetTestDb } from './utils/test-app';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { tenantContextStorage } from '../src/common/tenant/tenant-context';
 import { GEMINI_SCHEDULE_CLIENT, GeminiScheduleClient, GenerateScheduleInput } from '../src/schedules-ai/gemini-schedule-client';
-import { AiScheduleProcessor } from '../src/schedules-ai/ai-schedule.processor';
-import { AiScheduleJobData } from '../src/schedules-ai/ai-schedule.queue';
+import { AiScheduleHandler } from '../src/schedules-ai/ai-schedule.handler';
+import { AiScheduleProcessor, AiScheduleJobData } from '@shift-tracker/queue';
 
 /**
  * TDD §5/§11/§15 — `schedules-ai` generate → review → publish flow. `ai-schedule-abuse.
@@ -17,6 +17,7 @@ describe('schedules-ai (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let aiScheduleProcessor: AiScheduleProcessor;
+  let aiScheduleHandler: AiScheduleHandler;
   let lastInput: GenerateScheduleInput | undefined;
 
   beforeAll(async () => {
@@ -33,6 +34,7 @@ describe('schedules-ai (e2e)', () => {
     app = await createTestApp((builder) => builder.overrideProvider(GEMINI_SCHEDULE_CLIENT).useValue(stubGeminiClient));
     prisma = app.get(PrismaService);
     aiScheduleProcessor = app.get(AiScheduleProcessor);
+    aiScheduleHandler = app.get(AiScheduleHandler);
   });
 
   beforeEach(async () => {
@@ -130,7 +132,7 @@ describe('schedules-ai (e2e)', () => {
 
     expect(enqueuedData).toBeDefined();
     expect(enqueuedData?.draftBatchId).toBe(jobId);
-    await aiScheduleProcessor.runGenerate(enqueuedData as AiScheduleJobData);
+    await aiScheduleHandler.runGenerate(enqueuedData as AiScheduleJobData);
     enqueueSpy.mockRestore();
 
     const draftRows = await tenantContextStorage.run({ companyId: owner.companyId }, async () => {

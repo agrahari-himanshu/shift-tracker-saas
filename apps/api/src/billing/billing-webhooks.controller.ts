@@ -10,7 +10,7 @@ import {
   RazorpayAdapter,
   PaymentProviderAdapter,
 } from '@shift-tracker/payment-providers';
-import { BillingEventProcessor } from './billing-event.processor';
+import { BillingEventProcessor } from '@shift-tracker/queue';
 
 /**
  * BILLING_FDD §6/§9/§11 (Phase B2) — `POST /billing/webhooks/stripe` and

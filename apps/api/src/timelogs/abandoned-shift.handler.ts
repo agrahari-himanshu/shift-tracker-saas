@@ -1,9 +1,7 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
-import { Queue, Worker } from 'bullmq';
-import { PinoLogger } from 'nestjs-pino';
+import { AbandonedShiftHandlers } from '@shift-tracker/queue';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { runWithTenantContext } from '../common/tenant/tenant-context';
@@ -11,101 +9,40 @@ import { computePaidMinutes } from './payroll-adjustment.calculator';
 import { PayrollPolicyResolver } from './payroll-policy-resolver';
 import { REALTIME_EVENTS } from '../realtime/realtime.events';
 import {
-  ABANDONED_SHIFT_QUEUE,
-  AbandonedShiftJobData,
-  ALERT_SCAN_JOB_NAME,
-  AUTO_CLOSE_JOB_NAME,
-  AI_DRAFT_CLEANUP_JOB_NAME,
   ABANDONED_ALERT_SHIFT_OVERRUN_MINUTES,
   ABANDONED_ALERT_NO_SHIFT_MINUTES,
   AUTO_CLOSE_HARD_CAP_MINUTES,
-  ALERT_SCAN_INTERVAL_MS,
-  AUTO_CLOSE_INTERVAL_MS,
   AI_DRAFT_BATCH_MAX_AGE_MS,
-  AI_DRAFT_CLEANUP_INTERVAL_MS,
-} from './abandoned-shift.queue';
+} from '@shift-tracker/queue';
 
 /**
- * TDD §8.4 (Abandoned shift handling) / §11 (AI draft-batch cleanup) / §12
- * (`bull:timelog-housekeeping:*`). Three independent repeatable jobs, ONE Worker instance,
- * dispatched on `job.name` — mirroring `EmailSuppressionProcessor`'s Queue+Worker-in-one-class
- * shape (`apps/api/src/notifications/email-suppression.processor.ts`). All three write to
- * `AuditLog` directly via `AuditLogService` — they run with no HTTP request/`req.user` at all,
- * so they can't go through `AuditLogInterceptor`'s `@Audit(...)` decorator mechanism the way
- * controller writes do.
+ * Business-logic implementation of `AbandonedShiftHandlers`, injected into
+ * `AbandonedShiftProcessor` (from `@shift-tracker/queue`) via `ABANDONED_SHIFT_HANDLERS` in
+ * `TimelogsModule`. All three methods write to `AuditLog` directly via `AuditLogService` — they
+ * run with no HTTP request/`req.user` at all, so they can't go through `AuditLogInterceptor`'s
+ * `@Audit(...)` decorator mechanism the way controller writes do.
  *
  * The AI-schedule draft-batch cleanup job (`runAiDraftCleanup`) lives here rather than in
  * `schedules-ai` per the 2026-09-08 product-owner revision note directly above TDD §12's
  * `bull:timelog-housekeeping:*` key-table row: a second, independently-coded BullMQ `Worker`
  * pointed at this same queue name would be a competing consumer that silently no-ops job types
- * it doesn't recognize — the fix is one Worker (owned here) dispatching on `job.name`, not a
- * second queue. `schedules-ai` has no Worker of its own for this job; it only depends on this
- * queue's name/job-name contract (imported from `abandoned-shift.queue.ts`), never its internals.
+ * it doesn't recognize — the fix is one Worker (owned in `packages/queue`) dispatching on
+ * `job.name`, not a second queue. `schedules-ai` has no Worker of its own for this job; it only
+ * depends on this queue's name/job-name contract (imported from `abandoned-shift.queue.ts`),
+ * never its internals.
  *
  * `runAlertScan`/`runAutoClose`/`runAiDraftCleanup` are exposed as public methods (not just
  * invoked from inside the BullMQ `Worker` callback) specifically so tests can call them directly
  * and deterministically, rather than waiting on real repeat intervals or BullMQ's own scheduler.
  */
 @Injectable()
-export class AbandonedShiftProcessor implements OnModuleInit, OnModuleDestroy {
-  private queue?: Queue<AbandonedShiftJobData>;
-  private worker?: Worker<AbandonedShiftJobData>;
-
+export class AbandonedShiftHandler implements AbandonedShiftHandlers {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogService: AuditLogService,
     private readonly policyResolver: PayrollPolicyResolver,
-    private readonly config: ConfigService,
-    private readonly logger: PinoLogger,
     private readonly eventEmitter: EventEmitter2,
-  ) {
-    this.logger.setContext('AbandonedShiftProcessor');
-  }
-
-  onModuleInit() {
-    const connection = { url: this.config.get<string>('REDIS_URL', 'redis://localhost:6379') };
-    this.queue = new Queue<AbandonedShiftJobData>(ABANDONED_SHIFT_QUEUE, { connection });
-    this.worker = new Worker<AbandonedShiftJobData>(
-      ABANDONED_SHIFT_QUEUE,
-      async (job) => {
-        if (job.name === ALERT_SCAN_JOB_NAME) {
-          await this.runAlertScan();
-        } else if (job.name === AUTO_CLOSE_JOB_NAME) {
-          await this.runAutoClose();
-        } else if (job.name === AI_DRAFT_CLEANUP_JOB_NAME) {
-          await this.runAiDraftCleanup();
-        }
-      },
-      { connection },
-    );
-    this.worker.on('failed', (job, err) => {
-      // TDD §12's BullMQ failure-mode rule: a queue failure delays this job, it never fails an
-      // HTTP request — these are self-scheduled repeatable jobs with no caller waiting on them
-      // (unlike, say, an AI-generation job kicked off by a controller), so "delay" here just
-      // means BullMQ's own retry/backoff runs on the next tick; kiosk clock-in/out is
-      // unaffected either way.
-      this.logger.error({ err, jobId: job?.id }, 'timelog-housekeeping job failed');
-    });
-
-    this.queue
-      .add(ALERT_SCAN_JOB_NAME, {}, { repeat: { every: ALERT_SCAN_INTERVAL_MS }, jobId: ALERT_SCAN_JOB_NAME })
-      .catch((err) => this.logger.error({ err }, 'failed to schedule alert-scan repeatable job'));
-    this.queue
-      .add(AUTO_CLOSE_JOB_NAME, {}, { repeat: { every: AUTO_CLOSE_INTERVAL_MS }, jobId: AUTO_CLOSE_JOB_NAME })
-      .catch((err) => this.logger.error({ err }, 'failed to schedule auto-close repeatable job'));
-    this.queue
-      .add(
-        AI_DRAFT_CLEANUP_JOB_NAME,
-        {},
-        { repeat: { every: AI_DRAFT_CLEANUP_INTERVAL_MS }, jobId: AI_DRAFT_CLEANUP_JOB_NAME },
-      )
-      .catch((err) => this.logger.error({ err }, 'failed to schedule ai-schedule-draft-cleanup repeatable job'));
-  }
-
-  async onModuleDestroy() {
-    await this.worker?.close();
-    await this.queue?.close();
-  }
+  ) {}
 
   /**
    * TDD §8.4 alert scan — every 5 minutes: open TimeLogs (`clockOutAt IS NULL`,
