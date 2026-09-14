@@ -26,6 +26,12 @@ export const TitleArea = styled(Typography)(({ theme }) => ({
   whiteSpace: 'nowrap',
 })) as any;
 
+export const TitleGroup = styled(Stack)(({ theme }) => ({
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: theme.spacing(1),
+})) as any;
+
 // `.nav-links`: flex row, 4px gap between items.
 export const Nav = styled(Stack)(({ theme }) => ({
   flexDirection: 'row',

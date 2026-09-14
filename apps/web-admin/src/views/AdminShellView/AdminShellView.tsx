@@ -120,6 +120,7 @@ export function AdminShellView({ children }: AdminShellViewProps) {
               title={title}
               navItems={navItems}
               renderNavItem={renderNavItem}
+              onBack={location.pathname !== '/' ? () => navigate(-1) : undefined}
               actions={
                 <Button variant="text" onClick={handleLogout}>
                   Logout

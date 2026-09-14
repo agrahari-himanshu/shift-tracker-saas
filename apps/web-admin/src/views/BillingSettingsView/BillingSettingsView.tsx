@@ -74,6 +74,7 @@ export function BillingSettingsView() {
           onRequestCancel={cancelDialog.open}
           isCancelDisabled
           cancelError={cancelError}
+          hideCancelSection
         />
       </Root>
     );

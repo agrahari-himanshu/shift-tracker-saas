@@ -1,5 +1,7 @@
 import { ReactNode, memo } from 'react';
-import { ActionsArea, Nav, NavLinkItem, Root, TitleArea } from './AppHeader.styles';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { IconButton } from '../IconButton';
+import { ActionsArea, Nav, NavLinkItem, Root, TitleArea, TitleGroup } from './AppHeader.styles';
 
 export interface AppHeaderNavItem {
   key: string;
@@ -22,6 +24,12 @@ export interface AppHeaderProps {
   renderNavItem?: (item: AppHeaderNavItem) => ReactNode;
   /** Right-aligned user/account area — e.g. a user menu and logout button. */
   actions?: ReactNode;
+  /**
+   * When provided, renders a back button left of the title. Router-agnostic:
+   * the View layer decides both whether to show it (e.g. not on the app's
+   * root route) and what "back" means (`navigate(-1)`).
+   */
+  onBack?: () => void;
 }
 
 /**
@@ -30,10 +38,23 @@ export interface AppHeaderProps {
  * auth data at the View layer (e.g. `AdminShellView`), passing `navItems`
  * built from route/membership state and `actions` built from `useAuth()`.
  */
-export const AppHeader = memo(function AppHeader({ title, navItems = [], renderNavItem, actions }: AppHeaderProps) {
+export const AppHeader = memo(function AppHeader({
+  title,
+  navItems = [],
+  renderNavItem,
+  actions,
+  onBack,
+}: AppHeaderProps) {
   return (
     <Root component="header">
-      <TitleArea component="div">{title}</TitleArea>
+      <TitleGroup>
+        {onBack ? (
+          <IconButton aria-label="Back" size="small" onClick={onBack}>
+            <ArrowBackIcon fontSize="small" />
+          </IconButton>
+        ) : null}
+        <TitleArea component="div">{title}</TitleArea>
+      </TitleGroup>
       <Nav component="nav" aria-label="Main navigation">
         {navItems.map((item) =>
           renderNavItem ? (

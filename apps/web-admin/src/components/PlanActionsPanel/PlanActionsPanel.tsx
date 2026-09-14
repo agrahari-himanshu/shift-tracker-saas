@@ -20,6 +20,8 @@ export interface PlanActionsPanelProps {
   onRequestCancel: () => void;
   isCancelDisabled: boolean;
   cancelError?: string | null;
+  /** Omit the cancel section entirely when there is no subscription to cancel. */
+  hideCancelSection?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export const PlanActionsPanel = memo(function PlanActionsPanel({
   onRequestCancel,
   isCancelDisabled,
   cancelError,
+  hideCancelSection,
 }: PlanActionsPanelProps) {
   return (
     <Root>
@@ -55,11 +58,15 @@ export const PlanActionsPanel = memo(function PlanActionsPanel({
       </Button>
       {checkoutError ? <ErrorText variant="body2">{checkoutError}</ErrorText> : null}
 
-      <Typography variant="subtitle1">Cancel subscription</Typography>
-      <Button variant="outlined" color="error" onClick={onRequestCancel} disabled={isCancelDisabled}>
-        Cancel subscription
-      </Button>
-      {cancelError ? <ErrorText variant="body2">{cancelError}</ErrorText> : null}
+      {hideCancelSection ? null : (
+        <>
+          <Typography variant="subtitle1">Cancel subscription</Typography>
+          <Button variant="outlined" color="error" onClick={onRequestCancel} disabled={isCancelDisabled}>
+            Cancel subscription
+          </Button>
+          {cancelError ? <ErrorText variant="body2">{cancelError}</ErrorText> : null}
+        </>
+      )}
     </Root>
   );
 });
