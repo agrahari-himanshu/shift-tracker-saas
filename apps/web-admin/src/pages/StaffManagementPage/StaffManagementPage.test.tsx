@@ -27,6 +27,26 @@ vi.mock('../../services/staffService', () => ({
   },
 }));
 
+vi.mock('../../services/timeLogService', () => ({
+  timeLogService: {
+    listTimeLogs: vi.fn().mockResolvedValue([]),
+    correctTimeLog: vi.fn(),
+  },
+}));
+
+vi.mock('../../services/apiClient', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/apiClient')>();
+  return {
+    ...actual,
+    wsClient: {
+      on: vi.fn(),
+      off: vi.fn(),
+      joinRestaurant: vi.fn().mockResolvedValue(undefined),
+      leaveRestaurant: vi.fn(),
+    },
+  };
+});
+
 const renderPage = (role: 'OWNER' | 'MANAGER' | null) =>
   render(
     <ThemeProvider theme={theme}>
@@ -39,7 +59,7 @@ const renderPage = (role: 'OWNER' | 'MANAGER' | null) =>
             isPlatformAdmin: false,
             createdAt: new Date('2026-01-01'),
           }}
-          initialMemberships={role ? [{ id: 'm1', companyId: 'c1', role }] : []}
+          initialMemberships={role ? [{ id: 'm1', companyId: 'c1', companyName: 'Test Company', role }] : []}
         >
           <Routes>
             <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />

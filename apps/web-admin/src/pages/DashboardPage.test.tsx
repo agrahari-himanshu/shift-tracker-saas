@@ -31,7 +31,7 @@ describe('DashboardPage', () => {
               isPlatformAdmin: false,
               createdAt: new Date('2026-01-01'),
             }}
-            initialMemberships={[{ id: 'm1', companyId: 'c1', role: 'OWNER' }]}
+            initialMemberships={[{ id: 'm1', companyId: 'c1', companyName: 'Acme Co', role: 'OWNER' }]}
           >
             <DashboardPage />
           </AuthProvider>

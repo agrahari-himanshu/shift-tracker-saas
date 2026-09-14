@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, UnauthorizedExcepti
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { PinoLogger } from 'nestjs-pino';
 import * as bcrypt from 'bcrypt';
 import { randomBytes, createHash } from 'node:crypto';
 import { PrismaService } from '../common/prisma/prisma.service';
@@ -44,7 +45,10 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly notifications: NotificationsService,
     private readonly eventEmitter: EventEmitter2,
-  ) {}
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext('AuthService');
+  }
 
   private async signAccessToken(params: { userId: string; companyId?: string; role?: string; isPlatformAdmin?: boolean }) {
     return this.jwt.signAsync({
@@ -99,6 +103,41 @@ export class AuthService {
     };
   }
 
+  /**
+   * Fetch context for both kinds of web-admin user: Company Owners/company-level Managers
+   * (a `CompanyMembership` row) and Restaurant-Manager-only users (a `RestaurantManager` row
+   * with no `CompanyMembership` at all — see CompaniesService's MANAGER-with-restaurantId
+   * invite path). Used by login/refresh; signup skips this since a brand-new company has
+   * neither RestaurantManager rows nor any membership besides the one just created.
+   */
+  private async fetchMembershipsAndAssignments(userId: string) {
+    const [memberships, restaurantManagers] = await Promise.all([
+      this.prisma.companyMembership.findMany({
+        where: { userId },
+        include: { company: { select: { name: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.restaurantManager.findMany({
+        where: { userId },
+        include: { restaurant: { select: { name: true } } },
+      }),
+    ]);
+
+    return {
+      memberships: memberships.map((m) => ({
+        id: m.id,
+        companyId: m.companyId,
+        companyName: m.company.name,
+        role: m.role,
+      })),
+      restaurantAssignments: restaurantManagers.map((rm) => ({
+        restaurantId: rm.restaurantId,
+        restaurantName: rm.restaurant.name,
+        companyId: rm.companyId,
+      })),
+    };
+  }
+
   async signup(email: string, password: string, companyName: string) {
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -140,11 +179,29 @@ export class AuthService {
       return { user: createdUser, company: createdCompany, membership: createdMembership };
     });
 
-    // TDD §7.4 — harmless no-op pre-billing; `billing` (Phase B0) will register a listener.
-    this.eventEmitter.emit('company.created', {
-      companyId: company.id,
-      ownerUserId: user.id,
-    } satisfies CompanyCreatedEventPayload);
+    // TDD §7.4 / BILLING_FDD §7 — `billing`'s `CompanyCreatedListener` is a load-bearing
+    // consumer of this event: it creates the initial Subscription row the client expects to
+    // exist as soon as signup returns. `emitAsync` + `await` (rather than a fire-and-forget
+    // `emit`) is required so that row is committed before the HTTP response is sent — otherwise
+    // an immediate `GET /billing/subscription` can race the listener and see a spurious 404.
+    //
+    // `emitAsync` resolves via `Promise.all` over every `company.created` listener, so an
+    // uncaught exception in any one of them would otherwise propagate here and fail an HTTP
+    // response for a signup whose User/Company/CompanyMembership transaction has *already
+    // committed* — and since this method 409s on an existing email, that account would have no
+    // self-service way to retry. `CompanyCreatedListener` already catches its own known/unknown
+    // failure modes and never rejects, but `auth` has no visibility into `billing`'s internals
+    // (TDD §7.1's one-directional rule) and must not let signup's own success depend on every
+    // present-and-future listener of this event being equally careful — catch and log here too,
+    // same "no Subscription row yet is a safe degraded state, not a failed signup" contract.
+    try {
+      await this.eventEmitter.emitAsync('company.created', {
+        companyId: company.id,
+        ownerUserId: user.id,
+      } satisfies CompanyCreatedEventPayload);
+    } catch (err) {
+      this.logger.error({ companyId: company.id, err }, 'signup: company.created listener(s) failed, continuing signup');
+    }
 
     // Fire-and-forget: must never block or fail the signup response.
     void this.sendVerificationEmail(user.id, user.email);
@@ -154,7 +211,8 @@ export class AuthService {
 
     return {
       user: this.toUserResponseDto(user),
-      memberships: [membership],
+      memberships: [{ id: membership.id, companyId: membership.companyId, companyName: company.name, role: membership.role }],
+      restaurantAssignments: [],
       accessToken,
       expiresIn: this.accessTokenExpiresInSeconds(),
       refreshToken,
@@ -184,11 +242,9 @@ export class AuthService {
       }
     }
 
-    // Fetch all memberships for context (frontend TDD §9 — AuthContext hydration).
-    const memberships = await this.prisma.companyMembership.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: 'asc' },
-    });
+    // Fetch all memberships + restaurant assignments for context (frontend TDD §9 — AuthContext
+    // hydration; a Restaurant-Manager-only user has no CompanyMembership row at all).
+    const { memberships, restaurantAssignments } = await this.fetchMembershipsAndAssignments(user.id);
 
     const accessToken = await this.signAccessToken({
       userId: user.id,
@@ -198,7 +254,14 @@ export class AuthService {
     });
     const refreshToken = await this.issueRefreshToken(user.id);
 
-    return { user: this.toUserResponseDto(user), memberships, accessToken, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken };
+    return {
+      user: this.toUserResponseDto(user),
+      memberships,
+      restaurantAssignments,
+      accessToken,
+      expiresIn: this.accessTokenExpiresInSeconds(),
+      refreshToken,
+    };
   }
 
   private async issueRefreshToken(userId: string): Promise<string> {
@@ -249,11 +312,9 @@ export class AuthService {
       }
     }
 
-    // Fetch all memberships for context (frontend TDD §9 — AuthContext hydration).
-    const memberships = await this.prisma.companyMembership.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: 'asc' },
-    });
+    // Fetch all memberships + restaurant assignments for context (frontend TDD §9 — AuthContext
+    // hydration; a Restaurant-Manager-only user has no CompanyMembership row at all).
+    const { memberships, restaurantAssignments } = await this.fetchMembershipsAndAssignments(user.id);
 
     const [, newRawRefreshToken] = await this.prisma.$transaction(async (tx) => {
       await tx.refreshToken.update({ where: { id: existing.id }, data: { revokedAt: new Date() } });
@@ -270,7 +331,14 @@ export class AuthService {
       isPlatformAdmin: user.isPlatformAdmin,
     });
 
-    return { accessToken, user: this.toUserResponseDto(user), memberships, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken: newRawRefreshToken };
+    return {
+      accessToken,
+      user: this.toUserResponseDto(user),
+      memberships,
+      restaurantAssignments,
+      expiresIn: this.accessTokenExpiresInSeconds(),
+      refreshToken: newRawRefreshToken,
+    };
   }
 
   async sendVerificationEmail(userId: string, email: string): Promise<void> {

@@ -20,8 +20,8 @@ vi.mock('../../services/authService', () => ({
 }));
 
 const renderView = (
-  memberships: Array<{ id: string; companyId: string; role: 'OWNER' | 'MANAGER' }> = [
-    { id: 'm1', companyId: 'c1', role: 'OWNER' },
+  memberships: Array<{ id: string; companyId: string; companyName: string; role: 'OWNER' | 'MANAGER' }> = [
+    { id: 'm1', companyId: 'c1', companyName: 'Acme Co', role: 'OWNER' },
   ],
 ) =>
   render(

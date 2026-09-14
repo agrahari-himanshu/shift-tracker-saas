@@ -30,6 +30,9 @@ function makePrismaStub(tokens: Array<{ id: string; userId: string; tokenHash: s
       findFirst: jest.fn(async () => null),
       findMany: jest.fn(async () => []),
     },
+    restaurantManager: {
+      findMany: jest.fn(async () => []),
+    },
     $transaction: jest.fn(async (arg: any) => {
       if (typeof arg === 'function') return arg({ refreshToken });
       return Promise.all(arg);
@@ -41,13 +44,14 @@ describe('AuthService.refresh — rotation & reuse detection (US-1.3)', () => {
   const jwt = { signAsync: jest.fn(async () => 'signed.jwt.token') } as any;
   const config = { get: jest.fn((_key: string, def: unknown) => def) } as any;
   const notifications = { send: jest.fn(), buildLink: jest.fn(() => 'http://link') } as any;
-  const eventEmitter = { emit: jest.fn() } as any;
+  const eventEmitter = { emit: jest.fn(), emitAsync: jest.fn(async () => []) } as any;
+  const logger = { setContext: jest.fn(), error: jest.fn() } as any;
 
   it('rotates on use: old token becomes revoked, a new one is issued', async () => {
     const rawOld = 'raw-old-token';
     const tokens = [{ id: 't1', userId: 'u1', tokenHash: hashToken(rawOld), revokedAt: null, expiresAt: new Date(Date.now() + 1000) }];
     const prisma = makePrismaStub(tokens);
-    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter);
+    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter, logger);
 
     const result = await service.refresh(rawOld);
     expect(result.accessToken).toBe('signed.jwt.token');
@@ -62,7 +66,7 @@ describe('AuthService.refresh — rotation & reuse detection (US-1.3)', () => {
       { id: 't2', userId: 'u1', tokenHash: hashToken('raw-other-active'), revokedAt: null, expiresAt: new Date(Date.now() + 1000) },
     ];
     const prisma = makePrismaStub(tokens);
-    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter);
+    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter, logger);
 
     await expect(service.refresh(rawRevoked)).rejects.toThrow(UnauthorizedException);
     // The whole family (every non-revoked token for that user) is now revoked too.
@@ -71,7 +75,7 @@ describe('AuthService.refresh — rotation & reuse detection (US-1.3)', () => {
 
   it('an unknown token is rejected with 401', async () => {
     const prisma = makePrismaStub([]);
-    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter);
+    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter, logger);
     await expect(service.refresh('never-issued')).rejects.toThrow(UnauthorizedException);
   });
 
@@ -79,7 +83,62 @@ describe('AuthService.refresh — rotation & reuse detection (US-1.3)', () => {
     const rawExpired = 'raw-expired';
     const tokens = [{ id: 't1', userId: 'u1', tokenHash: hashToken(rawExpired), revokedAt: null, expiresAt: new Date(Date.now() - 1000) }];
     const prisma = makePrismaStub(tokens);
-    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter);
+    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter, logger);
     await expect(service.refresh(rawExpired)).rejects.toThrow(UnauthorizedException);
+  });
+});
+
+describe('AuthService.signup — company.created failure isolation (TDD §7.4)', () => {
+  function makeSignupPrismaStub() {
+    return {
+      user: {
+        findUnique: jest.fn(async () => null),
+        create: jest.fn(async ({ data }: any) => ({
+          id: 'user-1',
+          email: data.email,
+          passwordHash: data.passwordHash,
+          emailVerifiedAt: null,
+          isPlatformAdmin: false,
+          createdAt: new Date(),
+        })),
+      },
+      company: {
+        findUnique: jest.fn(async () => null),
+        create: jest.fn(async ({ data }: any) => ({ id: 'company-1', ...data })),
+      },
+      companyMembership: {
+        create: jest.fn(async ({ data }: any) => ({ id: 'membership-1', ...data })),
+      },
+      emailVerificationToken: { create: jest.fn(async () => ({})) },
+      refreshToken: { create: jest.fn(async () => ({})) },
+      // Overridden per-test (below) to close over the actual stub object — this default is
+      // never exercised, just here to satisfy the type checker without an implicit-`this` error.
+      $transaction: jest.fn(async (fn: any) => fn(null)),
+    } as any;
+  }
+
+  const jwt = { signAsync: jest.fn(async () => 'signed.jwt.token') } as any;
+  const config = { get: jest.fn((_key: string, def: unknown) => def) } as any;
+  const notifications = { send: jest.fn(async () => {}), buildLink: jest.fn(() => 'http://link') } as any;
+  const logger = { setContext: jest.fn(), error: jest.fn() } as any;
+
+  it('still returns tokens (does not reject/500) when eventEmitter.emitAsync("company.created", ...) rejects', async () => {
+    const prisma = makeSignupPrismaStub();
+    // `$transaction`'s mock above calls `fn(this)` with the *describe block*, not `prisma` —
+    // fix up so the transaction callback gets the same stub object signup's `tx.*` calls need.
+    prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
+
+    const eventEmitter = { emit: jest.fn(), emitAsync: jest.fn().mockRejectedValue(new Error('listener blew up')) } as any;
+    const service = new AuthService(prisma, jwt, config, notifications, eventEmitter, logger);
+
+    const result = await service.signup('owner@example.com', 'password-123456', 'Acme Co');
+
+    expect(result.accessToken).toBe('signed.jwt.token');
+    expect(result.user.email).toBe('owner@example.com');
+    expect(eventEmitter.emitAsync).toHaveBeenCalledWith('company.created', expect.objectContaining({ companyId: 'company-1' }));
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1' }),
+      expect.stringContaining('company.created listener(s) failed'),
+    );
   });
 });

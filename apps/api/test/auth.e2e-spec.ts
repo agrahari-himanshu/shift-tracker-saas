@@ -48,6 +48,14 @@ describe('auth (e2e)', () => {
       const membership = await prisma.companyMembership.findFirst({ where: { userId: user!.id } });
       expect(membership?.role).toBe('OWNER');
 
+      // Membership context for navbar/AuthContext hydration (frontend TDD §9): companyName
+      // alongside id/companyId/role, and an empty restaurantAssignments (no RestaurantManager
+      // rows exist yet for a brand-new company).
+      expect(res.body.memberships).toEqual([
+        { id: expect.any(String), companyId: expect.any(String), companyName: signupBody.companyName, role: 'OWNER' },
+      ]);
+      expect(res.body.restaurantAssignments).toEqual([]);
+
       const setCookie = res.headers['set-cookie'];
       expect(setCookie).toBeDefined();
     });
@@ -77,7 +85,34 @@ describe('auth (e2e)', () => {
         .expect(201)
         .expect((res) => {
           expect(res.body.accessToken).toBeDefined();
+          expect(res.body.memberships).toEqual([
+            { id: expect.any(String), companyId: expect.any(String), companyName: signupBody.companyName, role: 'OWNER' },
+          ]);
+          expect(res.body.restaurantAssignments).toEqual([]);
         });
+    });
+
+    it('returns populated restaurantAssignments and empty memberships for a Restaurant-Manager-only user (no CompanyMembership row)', async () => {
+      const company = await prisma.company.findFirst({ where: { name: signupBody.companyName } });
+      const restaurant = await prisma.restaurant.create({
+        data: { companyId: company!.id, name: 'Downtown Location', address: '123 Main St', timezone: 'America/New_York' },
+      });
+      const managerUser = await prisma.user.create({
+        data: { email: 'manager@example.com', passwordHash: (await prisma.user.findUnique({ where: { email: signupBody.email } }))!.passwordHash },
+      });
+      await prisma.restaurantManager.create({
+        data: { userId: managerUser.id, restaurantId: restaurant.id, companyId: company!.id },
+      });
+
+      const res = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: managerUser.email, password: signupBody.password })
+        .expect(201);
+
+      expect(res.body.memberships).toEqual([]);
+      expect(res.body.restaurantAssignments).toEqual([
+        { restaurantId: restaurant.id, restaurantName: restaurant.name, companyId: company!.id },
+      ]);
     });
 
     it('rejects wrong password with a generic 401 message', async () => {
@@ -124,6 +159,10 @@ describe('auth (e2e)', () => {
         .set('Cookie', originalCookie)
         .expect(201);
       expect(refreshRes.body.accessToken).toBeDefined();
+      expect(refreshRes.body.memberships).toEqual([
+        { id: expect.any(String), companyId: expect.any(String), companyName: signupBody.companyName, role: 'OWNER' },
+      ]);
+      expect(refreshRes.body.restaurantAssignments).toEqual([]);
       const rotatedCookie = refreshRes.headers['set-cookie'][0];
       expect(rotatedCookie).not.toBe(originalCookie);
 

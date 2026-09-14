@@ -18,8 +18,18 @@ import { setAccessToken } from '../services/tokenStore';
  * outside a service module.
  */
 export function useAuth() {
-  const { user, setUser, memberships, setMemberships, isLoading, setIsLoading, isBootstrapping, setIsBootstrapping } =
-    useAuthContext();
+  const {
+    user,
+    setUser,
+    memberships,
+    setMemberships,
+    restaurantAssignments,
+    setRestaurantAssignments,
+    isLoading,
+    setIsLoading,
+    isBootstrapping,
+    setIsBootstrapping,
+  } = useAuthContext();
 
   /**
    * Called once, at app mount (see `App.tsx`), to silently restore a
@@ -35,12 +45,13 @@ export function useAuth() {
       if (response) {
         setUser(response.user ?? null);
         setMemberships(response.memberships ?? []);
+        setRestaurantAssignments(response.restaurantAssignments ?? []);
         wsClient.connect();
       }
     } finally {
       setIsBootstrapping(false);
     }
-  }, [setUser, setMemberships, setIsBootstrapping]);
+  }, [setUser, setMemberships, setRestaurantAssignments, setIsBootstrapping]);
 
   const signup = useCallback(
     async (body: SignupRequestDto) => {
@@ -50,13 +61,14 @@ export function useAuth() {
         setAccessToken(response.accessToken);
         setUser(response.user ?? null);
         setMemberships(response.memberships ?? []);
+        setRestaurantAssignments(response.restaurantAssignments ?? []);
         wsClient.connect();
         return response;
       } finally {
         setIsLoading(false);
       }
     },
-    [setIsLoading, setUser, setMemberships],
+    [setIsLoading, setUser, setMemberships, setRestaurantAssignments],
   );
 
   const login = useCallback(
@@ -67,13 +79,14 @@ export function useAuth() {
         setAccessToken(response.accessToken);
         setUser(response.user ?? null);
         setMemberships(response.memberships ?? []);
+        setRestaurantAssignments(response.restaurantAssignments ?? []);
         wsClient.connect();
         return response;
       } finally {
         setIsLoading(false);
       }
     },
-    [setIsLoading, setUser, setMemberships],
+    [setIsLoading, setUser, setMemberships, setRestaurantAssignments],
   );
 
   const logout = useCallback(() => {
@@ -81,7 +94,8 @@ export function useAuth() {
     setAccessToken(null);
     setUser(null);
     setMemberships([]);
-  }, [setUser, setMemberships]);
+    setRestaurantAssignments([]);
+  }, [setUser, setMemberships, setRestaurantAssignments]);
 
   const resendVerificationEmail = useCallback(() => authService.resendVerificationEmail(), []);
 
@@ -94,6 +108,7 @@ export function useAuth() {
   return {
     user,
     memberships,
+    restaurantAssignments,
     isLoading,
     isBootstrapping,
     isAuthenticated: Boolean(user),
