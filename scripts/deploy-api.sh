@@ -33,3 +33,5 @@ ssh -i "${KEY}" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${HOST}" \
   "cd ${REMOTE_DIR} && docker compose -f docker-compose.prod.yml up -d --build"
 
 echo "Done. Check health with: curl http://${HOST}:3000/health"
+echo "First deploy against a fresh database? Run migrations — see 'First-time database"
+echo "setup' in infra/cloudformation/README.md."

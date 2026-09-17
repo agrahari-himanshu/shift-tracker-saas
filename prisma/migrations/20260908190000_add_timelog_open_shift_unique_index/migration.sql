@@ -13,4 +13,11 @@
 -- their own open TimeLog, silently double-paying that time once both later close.
 -- `TimeLogsService.clockIn()` catches the resulting unique-violation (Postgres 23505) and maps
 -- it to `AlreadyClockedInException` (409), rather than a raw DB error reaching the kiosk.
-CREATE UNIQUE INDEX "uniq_one_open_timelog_per_staff" ON "TimeLog" ("staffId") WHERE "clockOutAt" IS NULL;
+--
+-- IF NOT EXISTS (added 2026-09-17): this index is also present in 0_init/migration.sql
+-- (it existed from the Phase 0 baseline onward) — this migration duplicates it. Neither
+-- file's SQL is otherwise touched, so this stays a no-op wherever it's already applied;
+-- it only matters for a fresh `prisma migrate deploy` replaying full history from an
+-- empty database, where the unqualified CREATE UNIQUE INDEX previously failed with
+-- "relation already exists" once 0_init had already created it moments earlier.
+CREATE UNIQUE INDEX IF NOT EXISTS "uniq_one_open_timelog_per_staff" ON "TimeLog" ("staffId") WHERE "clockOutAt" IS NULL;

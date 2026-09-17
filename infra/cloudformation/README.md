@@ -87,6 +87,22 @@ If `HostedZoneId` is omitted, add the 3 DKIM CNAME records manually at your DNS 
 stack's `DkimToken*` outputs. SES starts in **sandbox mode** — it can only send to verified
 addresses until you request production access.
 
+## First-time database setup (fresh instance only)
+
+After the first `scripts/deploy-api.sh` run against a brand-new (empty) Postgres volume,
+migrations must be applied once — `docker-compose.prod.yml` starts the `api` container but does
+not run `prisma migrate deploy` itself:
+
+```bash
+docker exec shift-tracker-api sh -c \
+  'DATABASE_URL="$PRISMA_DIRECT_URL" npx prisma migrate deploy --schema=prisma/schema.prisma'
+```
+
+(`prisma/migrations/20260908190000_add_timelog_open_shift_unique_index` used to fail here with
+`relation "uniq_one_open_timelog_per_staff" already exists` on a true replay from empty — its
+effect was already baked into the `0_init` baseline migration. Fixed 2026-09-17 by making that
+migration's `CREATE UNIQUE INDEX` idempotent, so a fresh deploy just applies cleanly now.)
+
 ## Manual `.env` files on the instance
 
 Secrets are plain `.env` files on the box, not Secrets Manager, per the minimal-cost decision.
