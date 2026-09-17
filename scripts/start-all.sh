@@ -75,6 +75,12 @@ pnpm --filter web-platform dev > /tmp/shift-tracker-web-platform.log 2>&1 &
 PLATFORM_PID=$!
 echo -e "${GREEN}✅ web-platform (PID: $PLATFORM_PID)${NC}"
 
+# web-kiosk
+echo -e "${BLUE}▶️  Starting web-kiosk (port 3003)...${NC}"
+pnpm --filter web-kiosk dev > /tmp/shift-tracker-web-kiosk.log 2>&1 &
+KIOSK_PID=$!
+echo -e "${GREEN}✅ web-kiosk (PID: $KIOSK_PID)${NC}"
+
 # Wait for services to start
 sleep 6
 
@@ -91,6 +97,7 @@ echo ""
 echo -e "${BLUE}Frontend Apps:${NC}"
 echo -e "  🏢 Company Admin (Owner UI):   ${GREEN}http://localhost:3001${NC}"
 echo -e "  🛠️  Platform Admin (Dev UI):   ${GREEN}http://localhost:3002${NC}"
+echo -e "  🖥️  Kiosk:                     ${GREEN}http://localhost:3003${NC}"
 echo ""
 echo -e "${BLUE}Backend Services:${NC}"
 echo -e "  🔌 API (NestJS):               ${GREEN}http://localhost:3000${NC}"
@@ -111,6 +118,7 @@ echo -e "${YELLOW}📋 Process IDs:${NC}"
 echo -e "  Backend API:  $API_PID"
 echo -e "  web-admin:    $ADMIN_PID"
 echo -e "  web-platform: $PLATFORM_PID"
+echo -e "  web-kiosk:    $KIOSK_PID"
 echo ""
 echo -e "${YELLOW}🛑 To stop all services, run:${NC}"
 echo -e "  ${BLUE}pnpm run stop-all${NC}"
