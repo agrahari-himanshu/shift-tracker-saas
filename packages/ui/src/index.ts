@@ -38,6 +38,12 @@ export type { DropdownProps, DropdownOption } from './components/Dropdown';
 export { Chip } from './components/Chip';
 export type { ChipProps } from './components/Chip';
 
+export { Card } from './components/Card';
+export type { CardProps } from './components/Card';
+
+export { Pill } from './components/Pill';
+export type { PillProps } from './components/Pill';
+
 export { ConfirmDialog } from './components/ConfirmDialog';
 export type { ConfirmDialogProps } from './components/ConfirmDialog';
 
@@ -95,6 +101,8 @@ export type { UseCountdownReturn } from './hooks/useCountdown';
 
 export { useElapsedTime } from './hooks/useElapsedTime';
 export type { UseElapsedTimeReturn } from './hooks/useElapsedTime';
+
+export { useNow } from './hooks/useNow';
 
 export { useDebouncedValue } from './hooks/useDebouncedValue';
 

@@ -38,6 +38,12 @@ const PayrollReportPage = lazy(() =>
 const DashboardSummaryPage = lazy(() =>
   import('@/pages/DashboardSummaryPage').then((m) => ({ default: m.DashboardSummaryPage })),
 );
+const TimeLogsEditorPage = lazy(() =>
+  import('@/pages/TimeLogsEditorPage').then((m) => ({ default: m.TimeLogsEditorPage })),
+);
+const BillingSettingsPage = lazy(() =>
+  import('@/pages/BillingSettingsPage').then((m) => ({ default: m.BillingSettingsPage })),
+);
 
 /**
  * Runs the one-time silent-refresh bootstrap (`useAuth().bootstrap`) before
@@ -73,11 +79,13 @@ export function App() {
             <Route path="/companies/:companyId/team" element={<TeamManagementPage />} />
             <Route path="/restaurants/:restaurantId/devices" element={<DeviceManagementPage />} />
             <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
+            <Route path="/restaurants/:restaurantId/timelogs" element={<TimeLogsEditorPage />} />
             <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
             <Route path="/restaurants/:restaurantId/schedule" element={<ScheduleManagementPage />} />
             <Route path="/companies/:companyId/payroll-policy" element={<PayrollPolicySettingsPage />} />
             <Route path="/restaurants/:restaurantId/reports/payroll" element={<PayrollReportPage />} />
             <Route path="/companies/:companyId/reports/dashboard" element={<DashboardSummaryPage />} />
+            <Route path="/billing" element={<BillingSettingsPage />} />
           </Routes>
         </Suspense>
       </AuthBootstrap>

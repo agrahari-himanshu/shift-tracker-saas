@@ -50,4 +50,31 @@ export class AuditLogService {
       },
     });
   }
+
+  /**
+   * `GET /platform/audit-log` — the one sanctioned cross-tenant `AuditLog` reader
+   * (platform-admin's own explicit exception, TDD §4.1). Deliberately takes no `companyId`
+   * scoping argument: omitting the `companyId` filter is the intended way to see rows across
+   * every tenant, not a bug to guard against. Uses the ordinary `PrismaService` (not
+   * `platformPrisma`) because `AuditLog` itself was never added to `TENANT_SCOPED_MODELS`
+   * (§4.1 — it must also serve nullable-companyId platform-level rows), so the tenant-scoping
+   * middleware never attaches a `WHERE companyId = ...` clause to it regardless of which client
+   * runs the query.
+   */
+  async listAcrossTenants(filters: { companyId?: string; entityType?: string }, page: number, pageSize: number) {
+    const where: Prisma.AuditLogWhereInput = {
+      ...(filters.companyId ? { companyId: filters.companyId } : {}),
+      ...(filters.entityType ? { entityType: filters.entityType } : {}),
+    };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+    return { items, total, page, pageSize };
+  }
 }

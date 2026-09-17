@@ -26,6 +26,7 @@ import { AuditLogModule } from './audit-log/audit-log.module';
 import { FeatureFlagsModule } from './feature-flags/feature-flags.module';
 import { PayrollPoliciesModule } from './payroll-policies/payroll-policies.module';
 import { ReportingModule } from './reporting/reporting.module';
+import { BillingModule } from './billing/billing.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { ReportingModule } from './reporting/reporting.module';
     FeatureFlagsModule,
     PayrollPoliciesModule,
     ReportingModule,
+    BillingModule,
   ],
   controllers: [HealthController],
   providers: [

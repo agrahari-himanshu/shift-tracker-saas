@@ -363,7 +363,7 @@ describe('timelogs (e2e)', () => {
      * TDD §8.4 revision note (product-owner, 2026-09-09): `autoClosedAt` is a live "still needs
      * manager correction" flag, not a permanent historical marker. Seeds a TimeLog directly as
      * the safety-net auto-close job would have left it (`clockOutAt`/`autoClosedAt` both set,
-     * bypassing a real 16h wait) rather than re-running `AbandonedShiftProcessor.runAutoClose`.
+     * bypassing a real 16h wait) rather than re-running `AbandonedShiftHandler.runAutoClose`.
      */
     async function seedAutoClosedTimeLog(companyId: string, restaurantId: string, staffId: string) {
       const clockInAt = new Date(Date.now() - 17 * 60 * 60_000);

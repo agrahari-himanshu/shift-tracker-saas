@@ -2,13 +2,14 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { CacheModule } from '@shift-tracker/cache';
 import { RateLimiterService } from '@shift-tracker/rate-limiter';
+import { ABANDONED_SHIFT_HANDLERS, AbandonedShiftProcessor } from '@shift-tracker/queue';
 import { AuthModule } from '../auth/auth.module';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { DevicesModule } from '../devices/devices.module';
 import { TimeLogsController } from './timelogs.controller';
 import { TimeLogsService } from './timelogs.service';
 import { PayrollPolicyResolver } from './payroll-policy-resolver';
-import { AbandonedShiftProcessor } from './abandoned-shift.processor';
+import { AbandonedShiftHandler } from './abandoned-shift.handler';
 import { WeeklyHourCapService } from './weekly-hour-cap.service';
 
 @Module({
@@ -21,7 +22,15 @@ import { WeeklyHourCapService } from './weekly-hour-cap.service';
   // `throttle:pin:<restaurantId>:<staffId>` counters (§12.3).
   imports: [AuthModule, RestaurantsModule, DevicesModule, CacheModule, ConfigModule],
   controllers: [TimeLogsController],
-  providers: [TimeLogsService, PayrollPolicyResolver, AbandonedShiftProcessor, WeeklyHourCapService, RateLimiterService],
+  providers: [
+    TimeLogsService,
+    PayrollPolicyResolver,
+    AbandonedShiftHandler,
+    { provide: ABANDONED_SHIFT_HANDLERS, useExisting: AbandonedShiftHandler },
+    AbandonedShiftProcessor,
+    WeeklyHourCapService,
+    RateLimiterService,
+  ],
   exports: [TimeLogsService, PayrollPolicyResolver],
 })
 export class TimelogsModule {}

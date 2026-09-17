@@ -10,6 +10,7 @@ vi.mock('../services/companyAdminService', () => ({
     list: vi.fn(),
     suspend: vi.fn(),
     reinstate: vi.fn(),
+    updatePaymentProvider: vi.fn(),
   },
 }));
 
@@ -56,5 +57,51 @@ describe('useCompanyAdmin', () => {
 
     expect(companyAdminService.reinstate).toHaveBeenCalledWith('c2');
     expect(companyAdminService.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('updatePaymentProvider() calls the service and refetches', async () => {
+    (companyAdminService.list as ReturnType<typeof vi.fn>).mockResolvedValue({ items: companies, total: 2, page: 0, pageSize: 20 });
+    (companyAdminService.updatePaymentProvider as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    const { result } = renderHook(() => useCompanyAdmin(), { wrapper });
+    await waitFor(() => expect(result.current.companies).toHaveLength(2));
+
+    await act(async () => {
+      await result.current.updatePaymentProvider('c1', 'RAZORPAY');
+    });
+
+    expect(companyAdminService.updatePaymentProvider).toHaveBeenCalledWith('c1', 'RAZORPAY');
+    expect(companyAdminService.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('updatePaymentProvider() surfaces a 409 as a per-company providerError instead of throwing or refetching', async () => {
+    (companyAdminService.list as ReturnType<typeof vi.fn>).mockResolvedValue({ items: companies, total: 2, page: 0, pageSize: 20 });
+    const conflictError = Object.assign(new Error('use checkout/cancel first instead'), { status: 409 });
+    (companyAdminService.updatePaymentProvider as ReturnType<typeof vi.fn>).mockRejectedValue(conflictError);
+    const { result } = renderHook(() => useCompanyAdmin(), { wrapper });
+    await waitFor(() => expect(result.current.companies).toHaveLength(2));
+
+    await act(async () => {
+      await result.current.updatePaymentProvider('c1', 'RAZORPAY');
+    });
+
+    expect(result.current.providerErrors.c1).toBe('use checkout/cancel first instead');
+    expect(companyAdminService.list).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.clearProviderError('c1'));
+    expect(result.current.providerErrors.c1).toBeUndefined();
+  });
+
+  it('updatePaymentProvider() rethrows non-409 errors instead of swallowing them', async () => {
+    (companyAdminService.list as ReturnType<typeof vi.fn>).mockResolvedValue({ items: companies, total: 2, page: 0, pageSize: 20 });
+    const serverError = Object.assign(new Error('boom'), { status: 500 });
+    (companyAdminService.updatePaymentProvider as ReturnType<typeof vi.fn>).mockRejectedValue(serverError);
+    const { result } = renderHook(() => useCompanyAdmin(), { wrapper });
+    await waitFor(() => expect(result.current.companies).toHaveLength(2));
+
+    await expect(
+      act(async () => {
+        await result.current.updatePaymentProvider('c1', 'RAZORPAY');
+      }),
+    ).rejects.toThrow('boom');
   });
 });

@@ -4,8 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
 import { StaffProvider } from '../../contexts/StaffContext';
+import { TimeLogProvider } from '../../contexts/TimeLogContext';
 import { StaffManagementView } from './StaffManagementView';
 import { staffService } from '../../services/staffService';
+import { timeLogService } from '../../services/timeLogService';
 
 vi.mock('../../services/staffService', () => ({
   staffService: {
@@ -13,6 +15,22 @@ vi.mock('../../services/staffService', () => ({
     createStaff: vi.fn(),
     updateStaff: vi.fn(),
     deleteStaff: vi.fn(),
+  },
+}));
+
+vi.mock('../../services/timeLogService', () => ({
+  timeLogService: {
+    listTimeLogs: vi.fn(),
+    correctTimeLog: vi.fn(),
+  },
+}));
+
+vi.mock('../../services/apiClient', () => ({
+  wsClient: {
+    on: vi.fn(),
+    off: vi.fn(),
+    joinRestaurant: vi.fn().mockResolvedValue(undefined),
+    leaveRestaurant: vi.fn(),
   },
 }));
 
@@ -25,13 +43,18 @@ const renderView = () =>
   render(
     <ThemeProvider theme={theme}>
       <StaffProvider>
-        <StaffManagementView restaurantId="r1" />
+        <TimeLogProvider>
+          <StaffManagementView restaurantId="r1" />
+        </TimeLogProvider>
       </StaffProvider>
     </ThemeProvider>,
   );
 
 describe('StaffManagementView', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (timeLogService.listTimeLogs as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  });
 
   it('renders the fetched staff in a table', async () => {
     (staffService.listStaff as ReturnType<typeof vi.fn>).mockResolvedValue(staffList);

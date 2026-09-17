@@ -3,7 +3,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { GenerateAiScheduleRequestDto } from '@shift-tracker/types';
-import { AiScheduleProcessor } from './ai-schedule.processor';
+import { AiScheduleProcessor } from '@shift-tracker/queue';
 import { REALTIME_EVENTS } from '../realtime/realtime.events';
 
 @Injectable()

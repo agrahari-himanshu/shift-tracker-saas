@@ -96,7 +96,7 @@ describe('DevicesController — restaurant-scoped MANAGER access (reviewer MAJOR
 
   describe('redeem — rate limiting (reviewer CRITICAL finding)', () => {
     it('rate-limits by IP before ever calling DevicesService.redeemEnrollmentCode', async () => {
-      const devicesService = { redeemEnrollmentCode: jest.fn(async () => ({ id: 'd1', companyId: 'c1', restaurantId: 'r1', deviceToken: 'tok' })) };
+      const devicesService = { redeemEnrollmentCode: jest.fn(async () => ({ id: 'd1', companyId: 'c1', restaurantId: 'r1', restaurantName: 'Roundhay', deviceToken: 'tok' })) };
       const rateLimiter = makeRateLimiterStub();
       const controller = new DevicesController(devicesService as any, rateLimiter as any, makeAuthorizationStub(true) as any);
 

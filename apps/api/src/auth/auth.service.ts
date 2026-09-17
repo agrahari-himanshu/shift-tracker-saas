@@ -2,9 +2,12 @@ import { BadRequestException, ConflictException, Injectable, UnauthorizedExcepti
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { PinoLogger } from 'nestjs-pino';
 import * as bcrypt from 'bcrypt';
 import { randomBytes, createHash } from 'node:crypto';
 import { PrismaService } from '../common/prisma/prisma.service';
+import { bootstrapLookup } from '../common/prisma/bootstrap-lookup';
+import { runWithTenantContext } from '../common/tenant/tenant-context';
 import { NotificationsService } from '../notifications/notifications.service';
 
 const PASSWORD_BCRYPT_COST = 12;
@@ -44,7 +47,10 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly notifications: NotificationsService,
     private readonly eventEmitter: EventEmitter2,
-  ) {}
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext('AuthService');
+  }
 
   private async signAccessToken(params: { userId: string; companyId?: string; role?: string; isPlatformAdmin?: boolean }) {
     return this.jwt.signAsync({
@@ -99,6 +105,108 @@ export class AuthService {
     };
   }
 
+  /**
+   * Fetch context for both kinds of web-admin user: Company Owners/company-level Managers
+   * (a `CompanyMembership` row) and Restaurant-Manager-only users (a `RestaurantManager` row
+   * with no `CompanyMembership` at all — see CompaniesService's MANAGER-with-restaurantId
+   * invite path). Used by login/refresh; signup skips this since a brand-new company has
+   * neither RestaurantManager rows nor any membership besides the one just created.
+   *
+   * `CompanyMembership` was deliberately never added to `TENANT_SCOPED_MODELS` (TDD §4.1) —
+   * it's the original "discover my own tenant" mechanism for company-level users, so the plain
+   * `findMany` above is fine with no `companyId` in context. `RestaurantManager` IS in
+   * `TENANT_SCOPED_MODELS`, though, so a plain `findMany` here (called from `login`/`refresh`,
+   * both pre-auth with no `companyId` resolved yet) trips `tenantScopingMiddleware`'s
+   * fail-closed throw. This is the same "discover my own tenant" shape TDD §4.2's 2026-09-08
+   * revision note already established for Invite.tokenHash/DeviceEnrollmentCode.code/Device.id
+   * (and BILLING_FDD's Subscription.providerSubscriptionId/providerCustomerId) — another
+   * instance of that existing pattern, not a new mechanism, via the shared `bootstrapLookup()`
+   * helper. Unlike those single-row lookups, this one is a `findMany` keyed by `userId` rather
+   * than a unique token/code/id — a user can legitimately manage multiple restaurants — so the
+   * matching `restaurant_manager_bootstrap_lookup` RLS policy (migration
+   * `20260915020000_add_restaurant_manager_rls_bootstrap_lookup_policy`) admits every row whose
+   * `userId` equals the session variable, not just one.
+   *
+   * Deliberately NOT `include: { restaurant: ... }` on that bootstrap read: `Restaurant` is
+   * itself RLS-protected (`tenant_isolation`, requiring `app.current_company_id`) with no
+   * bootstrap policy of its own, and the bootstrap read only ever sets
+   * `app.bootstrap_restaurant_manager_user_id` — a joined/nested `Restaurant` fetch would be
+   * silently filtered to zero rows by RLS, not throw, which would surface as every restaurant
+   * name coming back empty rather than a 500. Instead, restaurant names are fetched in a
+   * second pass, per distinct `companyId` already present on the (RLS-verified)
+   * `RestaurantManager` rows — legitimate, system-derived values, not client input — using
+   * `runWithTenantContext()` to re-establish ordinary fail-closed tenant scoping for that read
+   * (same pattern as `AiScheduleHandler`/`AbandonedShiftHandler`/`BillingEventHandler`).
+   */
+  private async fetchMembershipsAndAssignments(userId: string) {
+    const [memberships, restaurantManagers] = await Promise.all([
+      this.prisma.companyMembership.findMany({
+        where: { userId },
+        include: { company: { select: { name: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+      bootstrapLookup(
+        this.prisma,
+        'app.bootstrap_restaurant_manager_user_id',
+        userId,
+        () =>
+          this.prisma.restaurantManager.findMany({
+            where: { userId },
+            select: { restaurantId: true, companyId: true },
+          }),
+      ),
+    ]);
+
+    const restaurantNameById = await this.fetchRestaurantNamesByCompany(restaurantManagers);
+
+    return {
+      memberships: memberships.map((m) => ({
+        id: m.id,
+        companyId: m.companyId,
+        companyName: m.company.name,
+        role: m.role,
+      })),
+      restaurantAssignments: restaurantManagers.map((rm) => ({
+        restaurantId: rm.restaurantId,
+        restaurantName: restaurantNameById.get(rm.restaurantId) ?? '',
+        companyId: rm.companyId,
+      })),
+    };
+  }
+
+  /**
+   * Second pass for `fetchMembershipsAndAssignments`: resolves restaurant names for a set of
+   * already-verified `{ restaurantId, companyId }` pairs, one `runWithTenantContext()` scope
+   * per distinct `companyId` so the ordinary `tenantScopingMiddleware`/RLS path handles the
+   * read normally (both the `companyId` filter injection and `app.current_company_id`).
+   */
+  private async fetchRestaurantNamesByCompany(
+    restaurantManagers: { restaurantId: string; companyId: string }[],
+  ): Promise<Map<string, string>> {
+    const restaurantIdsByCompany = new Map<string, string[]>();
+    for (const rm of restaurantManagers) {
+      const ids = restaurantIdsByCompany.get(rm.companyId) ?? [];
+      ids.push(rm.restaurantId);
+      restaurantIdsByCompany.set(rm.companyId, ids);
+    }
+
+    const restaurantNameById = new Map<string, string>();
+    await Promise.all(
+      Array.from(restaurantIdsByCompany.entries()).map(([companyId, restaurantIds]) =>
+        runWithTenantContext({ companyId }, async () => {
+          const restaurants = await this.prisma.restaurant.findMany({
+            where: { id: { in: restaurantIds } },
+            select: { id: true, name: true },
+          });
+          for (const restaurant of restaurants) {
+            restaurantNameById.set(restaurant.id, restaurant.name);
+          }
+        }),
+      ),
+    );
+    return restaurantNameById;
+  }
+
   async signup(email: string, password: string, companyName: string) {
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -140,11 +248,29 @@ export class AuthService {
       return { user: createdUser, company: createdCompany, membership: createdMembership };
     });
 
-    // TDD §7.4 — harmless no-op pre-billing; `billing` (Phase B0) will register a listener.
-    this.eventEmitter.emit('company.created', {
-      companyId: company.id,
-      ownerUserId: user.id,
-    } satisfies CompanyCreatedEventPayload);
+    // TDD §7.4 / BILLING_FDD §7 — `billing`'s `CompanyCreatedListener` is a load-bearing
+    // consumer of this event: it creates the initial Subscription row the client expects to
+    // exist as soon as signup returns. `emitAsync` + `await` (rather than a fire-and-forget
+    // `emit`) is required so that row is committed before the HTTP response is sent — otherwise
+    // an immediate `GET /billing/subscription` can race the listener and see a spurious 404.
+    //
+    // `emitAsync` resolves via `Promise.all` over every `company.created` listener, so an
+    // uncaught exception in any one of them would otherwise propagate here and fail an HTTP
+    // response for a signup whose User/Company/CompanyMembership transaction has *already
+    // committed* — and since this method 409s on an existing email, that account would have no
+    // self-service way to retry. `CompanyCreatedListener` already catches its own known/unknown
+    // failure modes and never rejects, but `auth` has no visibility into `billing`'s internals
+    // (TDD §7.1's one-directional rule) and must not let signup's own success depend on every
+    // present-and-future listener of this event being equally careful — catch and log here too,
+    // same "no Subscription row yet is a safe degraded state, not a failed signup" contract.
+    try {
+      await this.eventEmitter.emitAsync('company.created', {
+        companyId: company.id,
+        ownerUserId: user.id,
+      } satisfies CompanyCreatedEventPayload);
+    } catch (err) {
+      this.logger.error({ companyId: company.id, err }, 'signup: company.created listener(s) failed, continuing signup');
+    }
 
     // Fire-and-forget: must never block or fail the signup response.
     void this.sendVerificationEmail(user.id, user.email);
@@ -154,7 +280,8 @@ export class AuthService {
 
     return {
       user: this.toUserResponseDto(user),
-      memberships: [membership],
+      memberships: [{ id: membership.id, companyId: membership.companyId, companyName: company.name, role: membership.role }],
+      restaurantAssignments: [],
       accessToken,
       expiresIn: this.accessTokenExpiresInSeconds(),
       refreshToken,
@@ -184,11 +311,9 @@ export class AuthService {
       }
     }
 
-    // Fetch all memberships for context (frontend TDD §9 — AuthContext hydration).
-    const memberships = await this.prisma.companyMembership.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: 'asc' },
-    });
+    // Fetch all memberships + restaurant assignments for context (frontend TDD §9 — AuthContext
+    // hydration; a Restaurant-Manager-only user has no CompanyMembership row at all).
+    const { memberships, restaurantAssignments } = await this.fetchMembershipsAndAssignments(user.id);
 
     const accessToken = await this.signAccessToken({
       userId: user.id,
@@ -198,7 +323,14 @@ export class AuthService {
     });
     const refreshToken = await this.issueRefreshToken(user.id);
 
-    return { user: this.toUserResponseDto(user), memberships, accessToken, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken };
+    return {
+      user: this.toUserResponseDto(user),
+      memberships,
+      restaurantAssignments,
+      accessToken,
+      expiresIn: this.accessTokenExpiresInSeconds(),
+      refreshToken,
+    };
   }
 
   private async issueRefreshToken(userId: string): Promise<string> {
@@ -249,11 +381,9 @@ export class AuthService {
       }
     }
 
-    // Fetch all memberships for context (frontend TDD §9 — AuthContext hydration).
-    const memberships = await this.prisma.companyMembership.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: 'asc' },
-    });
+    // Fetch all memberships + restaurant assignments for context (frontend TDD §9 — AuthContext
+    // hydration; a Restaurant-Manager-only user has no CompanyMembership row at all).
+    const { memberships, restaurantAssignments } = await this.fetchMembershipsAndAssignments(user.id);
 
     const [, newRawRefreshToken] = await this.prisma.$transaction(async (tx) => {
       await tx.refreshToken.update({ where: { id: existing.id }, data: { revokedAt: new Date() } });
@@ -270,7 +400,14 @@ export class AuthService {
       isPlatformAdmin: user.isPlatformAdmin,
     });
 
-    return { accessToken, user: this.toUserResponseDto(user), memberships, expiresIn: this.accessTokenExpiresInSeconds(), refreshToken: newRawRefreshToken };
+    return {
+      accessToken,
+      user: this.toUserResponseDto(user),
+      memberships,
+      restaurantAssignments,
+      expiresIn: this.accessTokenExpiresInSeconds(),
+      refreshToken: newRawRefreshToken,
+    };
   }
 
   async sendVerificationEmail(userId: string, email: string): Promise<void> {

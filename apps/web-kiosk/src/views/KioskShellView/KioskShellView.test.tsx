@@ -42,7 +42,7 @@ describe('KioskShellView', () => {
   it('shows the punch (PIN-entry) screen when a device is already enrolled', () => {
     deviceTokenStore.set({ deviceId: 'd1', restaurantId: 'r1', deviceToken: 'jwt-abc' });
     renderView();
-    expect(screen.getByText(/enter your pin/i)).toBeInTheDocument();
+    expect(screen.getByText(/staff time clock/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/enrollment code/i)).not.toBeInTheDocument();
   });
 });

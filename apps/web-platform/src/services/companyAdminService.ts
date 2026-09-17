@@ -10,4 +10,7 @@ export const companyAdminService = {
   suspend: (companyId: string) => httpClient.post<void>(`/platform/companies/${companyId}/suspend`),
 
   reinstate: (companyId: string) => httpClient.post<void>(`/platform/companies/${companyId}/reinstate`),
+
+  updatePaymentProvider: (companyId: string, paymentProvider: 'STRIPE' | 'RAZORPAY') =>
+    httpClient.patch<void>(`/platform/companies/${companyId}/payment-provider`, { paymentProvider }),
 };

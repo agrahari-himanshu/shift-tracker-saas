@@ -21,7 +21,9 @@ export async function createTestApp(
     builder = overrideModuleBuilder(builder);
   }
   const moduleRef = await builder.compile();
-  const app = moduleRef.createNestApplication();
+  // `rawBody: true` — see `main.ts`'s identical option: `billing-webhooks.e2e-spec.ts` needs
+  // `req.rawBody` for real signature verification, same as production.
+  const app = moduleRef.createNestApplication({ rawBody: true });
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   await app.init();

@@ -20,7 +20,10 @@ export function PlatformShellView({ children }: PlatformShellViewProps) {
   const navigate = useNavigate();
 
   const navItems = useMemo<AppHeaderNavItem[]>(
-    () => [{ key: 'companies', label: 'Companies', href: '/', isActive: location.pathname === '/' }],
+    () => [
+      { key: 'companies', label: 'Companies', href: '/', isActive: location.pathname === '/' },
+      { key: 'audit-log', label: 'Audit Log', href: '/audit-log', isActive: location.pathname === '/audit-log' },
+    ],
     [location.pathname],
   );
 
@@ -52,6 +55,7 @@ export function PlatformShellView({ children }: PlatformShellViewProps) {
             title="Shift Tracker Platform"
             navItems={navItems}
             renderNavItem={renderNavItem}
+            onBack={location.pathname !== '/' ? () => navigate(-1) : undefined}
             actions={
               <Button variant="text" onClick={handleLogout}>
                 Logout

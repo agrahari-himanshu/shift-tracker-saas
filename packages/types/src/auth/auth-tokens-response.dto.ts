@@ -8,7 +8,18 @@ import { UserResponseDto } from './user-response.dto';
 export interface AuthMembershipDto {
   id: string;
   companyId: string;
+  companyName: string;
   role: string;
+}
+
+/** One row of `RestaurantManager`, joined with the restaurant — returned alongside
+ * `memberships` from signup/login/refresh so a Restaurant-Manager-only user (who has no
+ * `CompanyMembership` row at all — see `CompaniesService`'s MANAGER-with-restaurantId invite
+ * path) still gets enough context for the frontend to know which restaurant(s) they manage. */
+export interface AuthRestaurantAssignmentDto {
+  restaurantId: string;
+  restaurantName: string;
+  companyId: string;
 }
 
 /**
@@ -36,4 +47,8 @@ export class AuthTokensResponseDto {
   @Expose()
   @ApiProperty({ type: 'array', nullable: true })
   memberships?: AuthMembershipDto[] | null;
+
+  @Expose()
+  @ApiProperty({ type: 'array', nullable: true })
+  restaurantAssignments?: AuthRestaurantAssignmentDto[] | null;
 }

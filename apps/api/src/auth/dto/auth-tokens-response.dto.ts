@@ -29,5 +29,9 @@ export class AuthTokensResponseDto {
 
   @Expose()
   @ApiProperty({ type: 'array', items: { type: 'object' } })
-  memberships!: Array<{ id: string; companyId: string; role: string }>;
+  memberships!: Array<{ id: string; companyId: string; companyName: string; role: string }>;
+
+  @Expose()
+  @ApiProperty({ type: 'array', items: { type: 'object' } })
+  restaurantAssignments!: Array<{ restaurantId: string; restaurantName: string; companyId: string }>;
 }

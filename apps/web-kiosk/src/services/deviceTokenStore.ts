@@ -13,10 +13,16 @@
 const DEVICE_TOKEN_KEY = 'shift-tracker.kiosk.deviceToken';
 const DEVICE_ID_KEY = 'shift-tracker.kiosk.deviceId';
 const RESTAURANT_ID_KEY = 'shift-tracker.kiosk.restaurantId';
+const RESTAURANT_NAME_KEY = 'shift-tracker.kiosk.restaurantName';
 
 export interface StoredDeviceEnrollment {
   deviceId: string;
   restaurantId: string;
+  // Display-only convenience (the header chip's label) cached from the redeem response —
+  // not the tenant-scoping identifier (`restaurantId` remains that). Optional so enrollment
+  // records persisted by a prior build of this store (before this field existed) still
+  // hydrate correctly instead of being treated as missing/corrupt.
+  restaurantName?: string;
   deviceToken: string;
 }
 
@@ -26,19 +32,26 @@ export const deviceTokenStore = {
     const deviceId = localStorage.getItem(DEVICE_ID_KEY);
     const restaurantId = localStorage.getItem(RESTAURANT_ID_KEY);
     if (!deviceToken || !deviceId || !restaurantId) return null;
-    return { deviceToken, deviceId, restaurantId };
+    const restaurantName = localStorage.getItem(RESTAURANT_NAME_KEY);
+    return { deviceToken, deviceId, restaurantId, restaurantName: restaurantName ?? undefined };
   },
 
   set(enrollment: StoredDeviceEnrollment): void {
     localStorage.setItem(DEVICE_TOKEN_KEY, enrollment.deviceToken);
     localStorage.setItem(DEVICE_ID_KEY, enrollment.deviceId);
     localStorage.setItem(RESTAURANT_ID_KEY, enrollment.restaurantId);
+    if (enrollment.restaurantName) {
+      localStorage.setItem(RESTAURANT_NAME_KEY, enrollment.restaurantName);
+    } else {
+      localStorage.removeItem(RESTAURANT_NAME_KEY);
+    }
   },
 
   clear(): void {
     localStorage.removeItem(DEVICE_TOKEN_KEY);
     localStorage.removeItem(DEVICE_ID_KEY);
     localStorage.removeItem(RESTAURANT_ID_KEY);
+    localStorage.removeItem(RESTAURANT_NAME_KEY);
   },
 
   getToken(): string | null {

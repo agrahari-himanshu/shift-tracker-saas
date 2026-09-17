@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import createContainer from 'constate';
-import type { AuthMembershipDto, UserResponseDto } from '@shift-tracker/types';
+import type { AuthMembershipDto, AuthRestaurantAssignmentDto, UserResponseDto } from '@shift-tracker/types';
 
 /**
  * Raw auth context (frontend TDD §4.2) — state only. All login/signup/logout
@@ -12,18 +12,36 @@ import type { AuthMembershipDto, UserResponseDto } from '@shift-tracker/types';
 export interface AuthContextInitialValue {
   initialUser?: UserResponseDto | null;
   initialMemberships?: AuthMembershipDto[];
+  initialRestaurantAssignments?: AuthRestaurantAssignmentDto[];
 }
 
-function useAuthContextValue({ initialUser = null, initialMemberships = [] }: AuthContextInitialValue = {}) {
+function useAuthContextValue({
+  initialUser = null,
+  initialMemberships = [],
+  initialRestaurantAssignments = [],
+}: AuthContextInitialValue = {}) {
   const [user, setUser] = useState<UserResponseDto | null>(initialUser);
   const [memberships, setMemberships] = useState<AuthMembershipDto[]>(initialMemberships);
+  const [restaurantAssignments, setRestaurantAssignments] =
+    useState<AuthRestaurantAssignmentDto[]>(initialRestaurantAssignments);
   const [isLoading, setIsLoading] = useState(false);
   // Starts true so route guards (`useRequireRole`) hold off redirecting to
   // /login until the one-time silent-refresh bootstrap (`useAuth().bootstrap`)
   // has had a chance to restore a session from the httpOnly refresh cookie.
   const [isBootstrapping, setIsBootstrapping] = useState(true);
 
-  return { user, setUser, memberships, setMemberships, isLoading, setIsLoading, isBootstrapping, setIsBootstrapping };
+  return {
+    user,
+    setUser,
+    memberships,
+    setMemberships,
+    restaurantAssignments,
+    setRestaurantAssignments,
+    isLoading,
+    setIsLoading,
+    isBootstrapping,
+    setIsBootstrapping,
+  };
 }
 
 export const [AuthProvider, useAuthContext] = createContainer(useAuthContextValue);

@@ -147,6 +147,12 @@ model Company {
   slug        String        @unique
   status      CompanyStatus @default(ACTIVE) // resolves gap flagged in review: suspend/reinstate had no backing field
   planStatus  PlanStatus    @default(NONE)
+  // BILLING_FDD §5 (Phase B1) — per-company provider selection, not a single platform-wide
+  // switch. Defaults to STRIPE to match Phase B0's single-provider behavior for existing rows
+  // and any signup that doesn't set it explicitly. `PaymentProviderFactory` resolves the
+  // adapter instance from this field; `CompanyCreatedListener` reads it (rather than hardcoding
+  // STRIPE) when creating the signup `Subscription.provider`.
+  paymentProvider PaymentProvider @default(STRIPE)
   ownerUserId String
   owner       User          @relation("CompanyOwner", fields: [ownerUserId], references: [id])
   isDeleted   Boolean       @default(false)
@@ -456,8 +462,15 @@ model Subscription {
   planId                 String
   plan                   Plan               @relation(fields: [planId], references: [id])
   provider               PaymentProvider
-  providerCustomerId     String
-  providerSubscriptionId String
+  // Nullable — product-owner decision 2026-09-14 (BILLING_FDD §4/§7 revision notes): neither
+  // signup branch (FREE or a requestedPlanKey-driven TRIALING) makes a real provider API call,
+  // so there is no real providerCustomerId/providerSubscriptionId to store at creation time.
+  // Storing a placeholder in a NOT NULL field would violate "one real value per record, never
+  // hidden" (FDD §1/§6) the moment something downstream (changePlan/cancelSubscription, a
+  // webhook match) mistook it for a real provider reference. Populated for real only once
+  // `createCustomer`/a `SUBSCRIPTION_CREATED` webhook actually happens.
+  providerCustomerId     String?
+  providerSubscriptionId String?
   status                 SubscriptionStatus
   currentPeriodStart     DateTime
   currentPeriodEnd       DateTime

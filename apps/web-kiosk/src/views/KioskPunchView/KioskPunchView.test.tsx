@@ -4,10 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
 import { ApiError } from '@shift-tracker/api-client';
+import { DeviceProvider } from '../../contexts/DeviceContext';
 import { TimeLogProvider } from '../../contexts/TimeLogContext';
 import { KioskPunchView } from './KioskPunchView';
 import { timelogsService } from '../../services/timelogsService';
 import { staffIdentityService, StaffIdentityUnavailableError } from '../../services/staffIdentityService';
+import { deviceTokenStore } from '../../services/deviceTokenStore';
 
 vi.mock('../../services/timelogsService', () => ({
   timelogsService: {
@@ -28,9 +30,11 @@ vi.mock('../../services/staffIdentityService', async () => {
 const renderView = () =>
   render(
     <ThemeProvider theme={theme}>
-      <TimeLogProvider>
-        <KioskPunchView />
-      </TimeLogProvider>
+      <DeviceProvider>
+        <TimeLogProvider>
+          <KioskPunchView />
+        </TimeLogProvider>
+      </DeviceProvider>
     </ThemeProvider>,
   );
 
@@ -61,11 +65,22 @@ const typePin = async (user: ReturnType<typeof userEvent.setup>, pin: string) =>
 };
 
 describe('KioskPunchView', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    deviceTokenStore.clear();
+  });
 
   it('shows the PIN-entry screen when no staff is identified yet', () => {
     renderView();
-    expect(screen.getByText(/enter your pin/i)).toBeInTheDocument();
+    expect(screen.getByText(/staff time clock/i)).toBeInTheDocument();
+    expect(screen.getByText(/enter your assigned 4-digit pin/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /enter 4-digit code/i })).toBeDisabled();
+  });
+
+  it('shows the location chip once the device enrollment record has a restaurant name', () => {
+    deviceTokenStore.set({ deviceId: 'd1', restaurantId: 'r1', restaurantName: 'Marina Grill', deviceToken: 'jwt' });
+    renderView();
+    expect(screen.getByText('Marina Grill')).toBeInTheDocument();
   });
 
   it('shows the unavailable message when identification fails at the network/transport level', async () => {
@@ -76,7 +91,6 @@ describe('KioskPunchView', () => {
     renderView();
 
     await typePin(user, '1234');
-    await user.click(screen.getByRole('button', { name: /continue/i }));
 
     expect(await screen.findByText(/unavailable/i)).toBeInTheDocument();
   });
@@ -87,7 +101,6 @@ describe('KioskPunchView', () => {
     renderView();
 
     await typePin(user, '1234');
-    await user.click(screen.getByRole('button', { name: /continue/i }));
 
     expect(await screen.findByText('Jordan Lee')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /clock in/i })).toBeInTheDocument();
@@ -100,7 +113,6 @@ describe('KioskPunchView', () => {
     renderView();
 
     await typePin(user, '1234');
-    await user.click(screen.getByRole('button', { name: /continue/i }));
     await screen.findByText('Jordan Lee');
 
     await typePin(user, '1234');
@@ -120,7 +132,6 @@ describe('KioskPunchView', () => {
     renderView();
 
     await typePin(user, '1234');
-    await user.click(screen.getByRole('button', { name: /continue/i }));
     await screen.findByText('Jordan Lee');
     await typePin(user, '1234');
     await user.click(screen.getByRole('button', { name: /clock in/i }));
@@ -142,10 +153,9 @@ describe('KioskPunchView', () => {
     renderView();
 
     await typePin(user, '1234');
-    await user.click(screen.getByRole('button', { name: /continue/i }));
 
     expect(await screen.findByText(/multiple staff share that pin/i)).toBeInTheDocument();
-    expect(screen.queryByText(/enter your pin/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/staff time clock/i)).not.toBeInTheDocument();
   });
 
   it('disables the punch action and shows "status unknown" when a 409 resync itself fails', async () => {
@@ -158,7 +168,6 @@ describe('KioskPunchView', () => {
     renderView();
 
     await typePin(user, '1234');
-    await user.click(screen.getByRole('button', { name: /continue/i }));
     await screen.findByText('Jordan Lee');
     await typePin(user, '1234');
     await user.click(screen.getByRole('button', { name: /clock in/i }));
@@ -174,11 +183,10 @@ describe('KioskPunchView', () => {
     renderView();
 
     await typePin(user, '1234');
-    await user.click(screen.getByRole('button', { name: /continue/i }));
     await screen.findByText('Jordan Lee');
 
     await user.click(screen.getByRole('button', { name: /not you/i }));
 
-    expect(await screen.findByText(/enter your pin/i)).toBeInTheDocument();
+    expect(await screen.findByText(/staff time clock/i)).toBeInTheDocument();
   });
 });

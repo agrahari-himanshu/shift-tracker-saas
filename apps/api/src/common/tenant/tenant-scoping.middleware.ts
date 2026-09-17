@@ -40,15 +40,20 @@ export function tenantScopingMiddleware(): Prisma.Middleware {
     if (!companyId) {
       if (isBootstrapBypass()) {
         // Narrow, explicitly-named exception (TDD §4.2's 2026-09-08 "SUPERSEDES" revision
-        // note, extended to this JS layer) for the three "discover my own tenant" bootstrap
-        // reads — Invite.tokenHash, DeviceEnrollmentCode.code, Device.id — which run with no
-        // companyId in context by construction (unauthenticated by design). Set ONLY via
-        // `runBootstrapBypass()`, scoped to exactly that one query. Passing through here does
+        // note, extended to this JS layer) for the "discover my own tenant" bootstrap reads —
+        // Invite.tokenHash, DeviceEnrollmentCode.code, Device.id,
+        // Subscription.providerSubscriptionId/providerCustomerId (BILLING_FDD), and
+        // RestaurantManager.userId (AuthService.fetchMembershipsAndAssignments, called from
+        // login/refresh, both pre-auth) — which run with no companyId in context by
+        // construction (unauthenticated, or not-yet-authenticated, by design). Set ONLY via
+        // `runBootstrapBypass()`, scoped to exactly one such query. Passing through here does
         // NOT widen visibility: the query remains fully subject to Postgres RLS, gated by a
         // matching `*_bootstrap_lookup` PERMISSIVE FOR SELECT policy that only ever admits the
-        // single row whose token/code/id equals a session variable set immediately before the
-        // read (see `bootstrapLookup()`). This middleware's own fail-closed throw below still
-        // applies to every other tenant-scoped query in the system.
+        // row(s) whose token/code/id/userId equals a session variable set immediately before
+        // the read (see `bootstrapLookup()`) — a single row for the token/code/id cases, or
+        // every row for one `userId` in RestaurantManager's case (a user can manage more than
+        // one restaurant). This middleware's own fail-closed throw below still applies to
+        // every other tenant-scoped query in the system.
         return next(params);
       }
       throw new Error(

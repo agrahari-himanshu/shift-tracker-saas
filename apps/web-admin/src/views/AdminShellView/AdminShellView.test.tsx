@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { theme } from '@shift-tracker/ui';
+import type { AuthMembershipDto, AuthRestaurantAssignmentDto } from '@shift-tracker/types';
 import { AuthProvider } from '../../contexts/AuthContext';
 import { AdminShellView } from './AdminShellView';
 import { authService } from '../../services/authService';
@@ -22,9 +23,8 @@ vi.mock('../../services/authService', () => ({
 
 const renderShell = (
   emailVerifiedAt: Date | null,
-  memberships: Array<{ id: string; companyId: string; role: 'OWNER' | 'MANAGER' }> = [
-    { id: 'm1', companyId: 'c1', role: 'OWNER' },
-  ],
+  memberships: AuthMembershipDto[] = [{ id: 'm1', companyId: 'c1', companyName: 'Acme Co', role: 'OWNER' }],
+  restaurantAssignments: AuthRestaurantAssignmentDto[] = [],
 ) =>
   render(
     <ThemeProvider theme={theme}>
@@ -32,6 +32,7 @@ const renderShell = (
         <AuthProvider
           initialUser={{ id: 'u1', email: 'owner@acme.com', emailVerifiedAt, isPlatformAdmin: false, createdAt: new Date('2026-01-01') }}
           initialMemberships={memberships}
+          initialRestaurantAssignments={restaurantAssignments}
         >
           <AdminShellView>
             <div>Dashboard content</div>
@@ -86,5 +87,25 @@ describe('AdminShellView', () => {
     await user.click(screen.getByRole('button', { name: /logout/i }));
     // logout clears in-memory auth state — the verification banner (auth-gated) disappears
     expect(screen.queryByText('Dashboard content')).toBeInTheDocument();
+  });
+
+  it('shows the company name in the header title for an OWNER', () => {
+    renderShell(new Date('2026-02-01'), [{ id: 'm1', companyId: 'c1', companyName: 'Acme Co', role: 'OWNER' }]);
+    expect(screen.getByText('Acme Co')).toBeInTheDocument();
+  });
+
+  it('shows the restaurant name in the header title for a MANAGER (membership + restaurant assignment)', () => {
+    renderShell(
+      new Date('2026-02-01'),
+      [{ id: 'm2', companyId: 'c1', companyName: 'Acme Co', role: 'MANAGER' }],
+      [{ restaurantId: 'r1', restaurantName: 'Downtown Diner', companyId: 'c1' }],
+    );
+    expect(screen.getByText('Downtown Diner')).toBeInTheDocument();
+    expect(screen.queryByText('Acme Co')).not.toBeInTheDocument();
+  });
+
+  it('falls back to "Shift Tracker" when there is no membership/restaurant data yet', () => {
+    renderShell(new Date('2026-02-01'), [], []);
+    expect(screen.getByText('Shift Tracker')).toBeInTheDocument();
   });
 });

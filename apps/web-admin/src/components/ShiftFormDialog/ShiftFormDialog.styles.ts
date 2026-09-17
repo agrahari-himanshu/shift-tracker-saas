@@ -1,5 +1,9 @@
 import { styled } from '@mui/material/styles';
-import { Stack } from '@mui/material';
+import { Stack, Typography } from '@mui/material';
+
+export const HourCapAdvisory = styled(Typography)(({ theme }) => ({
+  color: theme.palette.warning.main,
+}));
 
 export const Fields = styled(Stack)(({ theme }) => ({
   gap: theme.spacing(2),

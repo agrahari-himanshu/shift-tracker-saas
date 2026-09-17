@@ -3,13 +3,18 @@ import { PrismaService } from './prisma.service';
 import { runBootstrapBypass } from '../tenant/tenant-context';
 
 /**
- * Shared helper for the three "discover my own tenant" bootstrap lookups (TDD §4.2's
- * 2026-09-08 "SUPERSEDES" revision note): `Invite.tokenHash` (`CompaniesService.acceptInvite`),
- * `DeviceEnrollmentCode.code` (`DevicesService.redeemEnrollmentCode`), and `Device.id`
- * (`DevicesService.verifyDeviceToken`/`mintDeviceToken`). Each of these unauthenticated-by-
- * design endpoints needs to resolve `companyId` from a row on an RLS-protected,
+ * Shared helper for the "discover my own tenant" bootstrap lookups (TDD §4.2's 2026-09-08
+ * "SUPERSEDES" revision note): `Invite.tokenHash` (`CompaniesService.acceptInvite`),
+ * `DeviceEnrollmentCode.code` (`DevicesService.redeemEnrollmentCode`), `Device.id`
+ * (`DevicesService.verifyDeviceToken`/`mintDeviceToken`),
+ * `Subscription.providerSubscriptionId`/`providerCustomerId` (BILLING_FDD webhook ingestion),
+ * and `RestaurantManager.userId` (`AuthService.fetchMembershipsAndAssignments`, called from
+ * `login`/`refresh`, both pre-auth). Each of these unauthenticated-or-not-yet-authenticated-by-
+ * design call sites needs to resolve `companyId` from a row on an RLS-protected,
  * tenant-scoped table *before* any `companyId` exists to establish the ordinary tenant
- * context.
+ * context. Note `RestaurantManager.userId` is the one case that can legitimately return
+ * multiple rows for a single session-variable value (a user can manage more than one
+ * restaurant) — every other case is a single-row lookup by a unique token/code/id.
  *
  * Per the corrected decision, this is a plain ORM read — never `$queryRaw`; raw SQL is NOT an
  * RLS bypass from the non-`BYPASSRLS` `shift_tracker_app` role, so a raw read is subject to

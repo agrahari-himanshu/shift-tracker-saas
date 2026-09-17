@@ -43,7 +43,7 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-describe.skip('staff-list-websocket (e2e)', () => {
+describe('staff-list-websocket (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
 
@@ -85,10 +85,26 @@ describe.skip('staff-list-websocket (e2e)', () => {
   }
 
   function connectSocket(accessToken: string): Socket {
+    // `forceNew: true` / `transports: ['websocket']` / `reconnection: false` — see
+    // `realtime-events.e2e-spec.ts`'s `connectSocket` doc comment: without `forceNew`,
+    // socket.io-client multiplexes multiple `io(...)` calls onto one cached Manager/Engine.IO
+    // connection, which caused intermittent event-delivery failures across tests in a file when
+    // a prior test's socket was still tearing down.
     return io(`http://localhost:${(app.getHttpServer() as any).address().port}/realtime`, {
       auth: { token: accessToken },
-      reconnection: true,
+      reconnection: false,
+      transports: ['websocket'],
+      forceNew: true,
     });
+  }
+
+  /** Real `join_restaurant` event, awaiting the gateway's own ack before proceeding — the
+   * gateway only registers `@SubscribeMessage('join_restaurant')` (see
+   * `apps/api/src/realtime/realtime.gateway.ts`); there is no `'join'` handler. */
+  async function joinRestaurant(socket: Socket, restaurantId: string): Promise<void> {
+    const ackPromise = waitForEvent<{ restaurantId: string }>(socket, 'join_restaurant_ack');
+    socket.emit('join_restaurant', { restaurantId });
+    await ackPromise;
   }
 
   describe('staff.updated event', () => {
@@ -98,7 +114,7 @@ describe.skip('staff-list-websocket (e2e)', () => {
 
       const socket = connectSocket(owner.accessToken);
       await waitForConnect(socket);
-      socket.emit('join', { restaurantId });
+      await joinRestaurant(socket, restaurantId);
 
       const eventPromise = waitForEvent<any>(socket, 'staff.updated');
 
@@ -133,7 +149,7 @@ describe.skip('staff-list-websocket (e2e)', () => {
 
       const socket = connectSocket(owner.accessToken);
       await waitForConnect(socket);
-      socket.emit('join', { restaurantId });
+      await joinRestaurant(socket, restaurantId);
 
       const eventPromise = waitForEvent<any>(socket, 'staff.updated');
 
@@ -159,7 +175,7 @@ describe.skip('staff-list-websocket (e2e)', () => {
 
       const socket1 = connectSocket(owner.accessToken);
       await waitForConnect(socket1);
-      socket1.emit('join', { restaurantId: restaurantId1 });
+      await joinRestaurant(socket1, restaurantId1);
 
       const events1: any[] = [];
       socket1.on('staff.updated', (payload: any) => {
@@ -191,8 +207,7 @@ describe.skip('staff-list-websocket (e2e)', () => {
       const socket1 = connectSocket(owner.accessToken);
       const socket2 = connectSocket(owner.accessToken);
       await Promise.all([waitForConnect(socket1), waitForConnect(socket2)]);
-      socket1.emit('join', { restaurantId });
-      socket2.emit('join', { restaurantId });
+      await Promise.all([joinRestaurant(socket1, restaurantId), joinRestaurant(socket2, restaurantId)]);
 
       const event1Promise = waitForEvent<any>(socket1, 'staff.updated');
       const event2Promise = waitForEvent<any>(socket2, 'staff.updated');
@@ -222,7 +237,7 @@ describe.skip('staff-list-websocket (e2e)', () => {
 
       const socket = connectSocket(owner.accessToken);
       await waitForConnect(socket);
-      socket.emit('join', { restaurantId });
+      await joinRestaurant(socket, restaurantId);
 
       const eventPromise = waitForEvent<any>(socket, 'staff.updated');
 

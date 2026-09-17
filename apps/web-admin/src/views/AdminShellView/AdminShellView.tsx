@@ -3,7 +3,9 @@ import { Link as RouterLink, useLocation, useNavigate } from 'react-router';
 import { AppShell, AppHeader, Button, NavLinkItem, ToastHost } from '@shift-tracker/ui';
 import type { AppHeaderNavItem } from '@shift-tracker/ui';
 import { useAuth } from '../../hooks/useAuth';
+import { useDunningStatus } from '../../hooks/useDunningStatus';
 import { VerificationBanner } from '../../components/VerificationBanner';
+import { DunningBanner } from '../../components/DunningBanner';
 
 export interface AdminShellViewProps {
   children: ReactNode;
@@ -19,13 +21,30 @@ export interface AdminShellViewProps {
  * never hardcoded or guessed.
  */
 export function AdminShellView({ children }: AdminShellViewProps) {
-  const { isAuthenticated, isEmailVerified, memberships, resendVerificationEmail, logout } = useAuth();
+  const { isAuthenticated, isEmailVerified, memberships, restaurantAssignments, resendVerificationEmail, logout } =
+    useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [isSending, setIsSending] = useState(false);
   const [justSent, setJustSent] = useState(false);
 
-  const companyId = memberships[0]?.companyId;
+  const ownerMembership = memberships.find((membership) => membership.role === 'OWNER');
+  const companyId = ownerMembership?.companyId ?? memberships[0]?.companyId;
+
+  const isOwner = isAuthenticated && Boolean(ownerMembership);
+  const { dunningStatus } = useDunningStatus(isOwner);
+
+  // Title-priority logic: OWNER membership's companyName takes precedence
+  // (a MANAGER also has a CompanyMembership row per the invite-accept
+  // transaction, so "has a membership" alone can't distinguish the two —
+  // see AuthRestaurantAssignmentDto's doc comment in packages/types).
+  const title = ownerMembership
+    ? ownerMembership.companyName
+    : restaurantAssignments[0]
+      ? restaurantAssignments[0].restaurantName
+      : memberships[0]
+        ? memberships[0].companyName
+        : 'Shift Tracker';
 
   const navItems = useMemo<AppHeaderNavItem[]>(() => {
     const items: AppHeaderNavItem[] = [
@@ -50,6 +69,12 @@ export function AdminShellView({ children }: AdminShellViewProps) {
           label: 'Payroll Policy',
           href: `/companies/${companyId}/payroll-policy`,
           isActive: location.pathname === `/companies/${companyId}/payroll-policy`,
+        },
+        {
+          key: 'billing',
+          label: 'Billing',
+          href: '/billing',
+          isActive: location.pathname === '/billing',
         },
       );
     }
@@ -92,9 +117,10 @@ export function AdminShellView({ children }: AdminShellViewProps) {
         header={
           isAuthenticated ? (
             <AppHeader
-              title="Shift Tracker"
+              title={title}
               navItems={navItems}
               renderNavItem={renderNavItem}
+              onBack={location.pathname !== '/' ? () => navigate(-1) : undefined}
               actions={
                 <Button variant="text" onClick={handleLogout}>
                   Logout
@@ -107,6 +133,7 @@ export function AdminShellView({ children }: AdminShellViewProps) {
         {isAuthenticated && !isEmailVerified ? (
           <VerificationBanner isSending={isSending} justSent={justSent} onResend={handleResend} />
         ) : null}
+        <DunningBanner isVisible={dunningStatus === 'PAST_DUE'} />
         {children}
       </AppShell>
       <ToastHost />

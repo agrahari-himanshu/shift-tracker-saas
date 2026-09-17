@@ -40,3 +40,17 @@ export const ActionsGroup = styled(Stack)(({ theme }) => ({
   gap: theme.spacing(2),
   flexShrink: 0,
 })) as any;
+
+// Wraps the payment-provider Dropdown + its optional inline blocking-error
+// text (BILLING_FDD §5's 409 guard) in a column so the error renders directly
+// under the control it's tied to, rather than floating in `ActionsGroup`'s
+// row layout.
+export const ProviderGroup = styled(Stack)(({ theme }) => ({
+  flexDirection: 'column',
+  gap: theme.spacing(0.5),
+})) as any;
+
+export const ProviderErrorText = styled(Typography)(({ theme }) => ({
+  color: theme.palette.error.main,
+  maxWidth: theme.spacing(30),
+})) as any;

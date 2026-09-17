@@ -44,6 +44,7 @@ export class AuthController {
       expiresIn: result.expiresIn,
       user: result.user,
       memberships: result.memberships,
+      restaurantAssignments: result.restaurantAssignments,
     });
   }
 
@@ -71,6 +72,7 @@ export class AuthController {
       expiresIn: result.expiresIn,
       user: result.user,
       memberships: result.memberships,
+      restaurantAssignments: result.restaurantAssignments,
     });
   }
 
@@ -87,6 +89,7 @@ export class AuthController {
       expiresIn: result.expiresIn,
       user: result.user,
       memberships: result.memberships,
+      restaurantAssignments: result.restaurantAssignments,
     });
   }
 

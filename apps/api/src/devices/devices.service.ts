@@ -152,7 +152,7 @@ export class DevicesService {
    */
   async redeemEnrollmentCode(
     rawCode: string,
-  ): Promise<{ id: string; companyId: string; restaurantId: string; deviceToken: string }> {
+  ): Promise<{ id: string; companyId: string; restaurantId: string; restaurantName: string; deviceToken: string }> {
     // Plain ORM read via the shared `bootstrapLookup()` helper — see this method's doc comment
     // and `bootstrap-lookup.ts` for why this is safe (RLS-gated by the DB-level
     // `enrollment_bootstrap_lookup` policy) and necessary (a narrow bypass of the JS
@@ -165,7 +165,18 @@ export class DevicesService {
         this.prisma.deviceEnrollmentCode.findFirst({
           where: { code: rawCode },
           orderBy: { createdAt: 'desc' },
-          select: { id: true, restaurantId: true, companyId: true, consumedAt: true, expiresAt: true },
+          select: {
+            id: true,
+            restaurantId: true,
+            companyId: true,
+            consumedAt: true,
+            expiresAt: true,
+            // Same query the redeem flow already runs to validate the code — extending its
+            // existing `select` with the restaurant relation (rather than a second unscoped
+            // query) to surface `restaurant.name` for the kiosk header chip, mirroring how
+            // `AuthService.fetchRestaurantNamesByCompany` surfaces `restaurantName` for web-admin.
+            restaurant: { select: { name: true } },
+          },
         }),
     );
     if (!row) {
@@ -228,7 +239,13 @@ export class DevicesService {
     });
 
     const deviceToken = this.signDeviceToken({ deviceId, restaurantId: row.restaurantId, jti: currentTokenId });
-    return { id: deviceId, companyId: row.companyId, restaurantId: row.restaurantId, deviceToken };
+    return {
+      id: deviceId,
+      companyId: row.companyId,
+      restaurantId: row.restaurantId,
+      restaurantName: row.restaurant.name,
+      deviceToken,
+    };
   }
 
   /**

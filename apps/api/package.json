@@ -14,7 +14,9 @@
     "test:cov": "jest --coverage",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "seed:platform-admin": "ts-node -P tsconfig.json src/platform-admin/seed-platform-admin.ts",
-    "seed:features": "ts-node -P tsconfig.json src/feature-flags/seed-features.ts"
+    "seed:features": "ts-node -P tsconfig.json src/feature-flags/seed-features.ts",
+    "seed:plans": "ts-node -P tsconfig.json src/billing/seed-plans.ts",
+    "seed:demo-data": "ts-node -P tsconfig.json src/dev-data/seed-demo-data.ts"
   },
   "dependencies": {
     "@aws-sdk/client-ses": "^3.600.0",
@@ -33,8 +35,11 @@
     "@shift-tracker/decorators": "workspace:*",
     "@shift-tracker/exceptions": "workspace:*",
     "@shift-tracker/logging": "workspace:*",
+    "@shift-tracker/payment-providers": "workspace:*",
+    "@shift-tracker/queue": "workspace:*",
     "@shift-tracker/rate-limiter": "workspace:*",
     "@shift-tracker/types": "workspace:*",
+    "@shift-tracker/webhooks": "workspace:*",
     "@socket.io/redis-adapter": "^8.3.0",
     "bcrypt": "^6.0.0",
     "bullmq": "^5.0.0",
@@ -48,6 +53,7 @@
     "pino": "^8.0.0",
     "pino-http": "^8.0.0",
     "pino-pretty": "^11.0.0",
+    "razorpay": "^2.9.8",
     "redis": "^4.6.0",
     "reflect-metadata": "^0.2.0",
     "rxjs": "^7.8.0",

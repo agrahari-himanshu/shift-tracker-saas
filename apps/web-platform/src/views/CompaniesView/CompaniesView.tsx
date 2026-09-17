@@ -9,17 +9,22 @@ import { Root } from './CompaniesView.styles';
 interface PendingAction {
   companyId: string;
   companyName: string;
-  action: 'suspend' | 'reinstate';
+  action: 'suspend' | 'reinstate' | 'changeProvider';
+  /** Only set for the 'changeProvider' action — the target provider value. */
+  paymentProvider?: 'STRIPE' | 'RAZORPAY';
 }
 
 /**
  * US-F2.2 — calls `useCompanyAdmin()`, renders a `DataTable` of `CompanyRow`s
- * with a suspend/reinstate action behind `ConfirmDialog`. Owns only local UI
- * state (which company has a pending confirm action) — all `Company` domain
- * state lives in the composed hook.
+ * with a suspend/reinstate/change-provider action behind `ConfirmDialog`
+ * (BILLING_FDD §5 — provider switching is consequential enough to confirm,
+ * same as suspend/reinstate). Owns only local UI state (which company has a
+ * pending confirm action) — all `Company` domain state, including the 409
+ * provider-conflict outcome, lives in the composed hook.
  */
 export function CompaniesView() {
-  const { companies, isLoading, suspend, reinstate } = useCompanyAdmin();
+  const { companies, isLoading, suspend, reinstate, updatePaymentProvider, providerErrors, clearProviderError } =
+    useCompanyAdmin();
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [isConfirming, setIsConfirming] = useState(false);
 
@@ -45,24 +50,45 @@ export function CompaniesView() {
     try {
       if (pending.action === 'suspend') {
         await suspend(pending.companyId);
-      } else {
+      } else if (pending.action === 'reinstate') {
         await reinstate(pending.companyId);
+      } else if (pending.paymentProvider) {
+        await updatePaymentProvider(pending.companyId, pending.paymentProvider);
       }
       setPending(null);
     } finally {
       setIsConfirming(false);
     }
-  }, [pending, suspend, reinstate]);
+  }, [pending, suspend, reinstate, updatePaymentProvider]);
+
+  const requestProviderChange = useCallback(
+    (companyId: string, paymentProvider: 'STRIPE' | 'RAZORPAY') => {
+      const company = companies.find((c) => c.id === companyId);
+      // Retrying (or opening the dropdown again) clears any prior 409 for
+      // this row so a stale error doesn't linger once the admin acts again.
+      clearProviderError(companyId);
+      setPending({ companyId, companyName: company?.name ?? '', action: 'changeProvider', paymentProvider });
+    },
+    [companies, clearProviderError],
+  );
 
   const columns: DataTableColumn<PlatformCompanyResponseDto>[] = useMemo(
     () => [
       {
         key: 'name',
         label: 'Company',
-        render: (company) => <CompanyRow company={company} onSuspend={requestSuspend} onReinstate={requestReinstate} />,
+        render: (company) => (
+          <CompanyRow
+            company={company}
+            onSuspend={requestSuspend}
+            onReinstate={requestReinstate}
+            onProviderChange={requestProviderChange}
+            providerError={providerErrors[company.id]}
+          />
+        ),
       },
     ],
-    [requestSuspend, requestReinstate],
+    [requestSuspend, requestReinstate, requestProviderChange, providerErrors],
   );
 
   return (
@@ -78,13 +104,21 @@ export function CompaniesView() {
 
       <ConfirmDialog
         open={Boolean(pending)}
-        title={pending?.action === 'suspend' ? 'Suspend company' : 'Reinstate company'}
+        title={
+          pending?.action === 'suspend'
+            ? 'Suspend company'
+            : pending?.action === 'reinstate'
+              ? 'Reinstate company'
+              : 'Change payment provider'
+        }
         description={
           pending?.action === 'suspend'
             ? `This blocks its Owners, Managers, and kiosks until reinstated.`
-            : `This restores ${pending?.companyName || 'this company'}'s access.`
+            : pending?.action === 'reinstate'
+              ? `This restores ${pending?.companyName || 'this company'}'s access.`
+              : `This switches ${pending?.companyName || 'this company'}'s payment provider to ${pending?.paymentProvider === 'RAZORPAY' ? 'Razorpay' : 'Stripe'}. Do this only if you understand the billing impact.`
         }
-        confirmLabel={pending?.action === 'suspend' ? 'Suspend' : 'Reinstate'}
+        confirmLabel={pending?.action === 'suspend' ? 'Suspend' : pending?.action === 'reinstate' ? 'Reinstate' : 'Change provider'}
         confirmColor={pending?.action === 'suspend' ? 'error' : 'primary'}
         isConfirming={isConfirming}
         onConfirm={handleConfirm}

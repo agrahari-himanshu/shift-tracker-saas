@@ -7,7 +7,8 @@ import { FeatureFlagsModule } from '../feature-flags/feature-flags.module';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { SchedulesAiController } from './schedules-ai.controller';
 import { SchedulesAiService } from './schedules-ai.service';
-import { AiScheduleProcessor } from './ai-schedule.processor';
+import { AI_SCHEDULE_HANDLERS, AiScheduleProcessor } from '@shift-tracker/queue';
+import { AiScheduleHandler } from './ai-schedule.handler';
 import { GEMINI_SCHEDULE_CLIENT } from './gemini-schedule-client';
 import { GeminiHttpScheduleClient } from './gemini-http-schedule.client';
 
@@ -25,6 +26,8 @@ import { GeminiHttpScheduleClient } from './gemini-http-schedule.client';
   controllers: [SchedulesAiController],
   providers: [
     SchedulesAiService,
+    AiScheduleHandler,
+    { provide: AI_SCHEDULE_HANDLERS, useExisting: AiScheduleHandler },
     AiScheduleProcessor,
     RateLimiterService,
     { provide: GEMINI_SCHEDULE_CLIENT, useClass: GeminiHttpScheduleClient },

@@ -85,6 +85,20 @@ export function RestaurantManagementView() {
     [navigate],
   );
 
+  const handleDevices = useCallback(
+    (id: string) => {
+      navigate(`/restaurants/${id}/devices`);
+    },
+    [navigate],
+  );
+
+  const handleTimeLogs = useCallback(
+    (id: string) => {
+      navigate(`/restaurants/${id}/timelogs`);
+    },
+    [navigate],
+  );
+
   return (
     <Root>
       <Header>
@@ -102,6 +116,8 @@ export function RestaurantManagementView() {
         onSchedule={handleSchedule}
         onStaff={handleStaff}
         onPayrollReport={handlePayrollReport}
+        onDevices={handleDevices}
+        onTimeLogs={handleTimeLogs}
       />
 
       <Dialog open={formDialog.isOpen} onClose={formDialog.close}>

@@ -25,6 +25,10 @@ export class PlatformCompanyResponseDto {
 
   @Expose()
   @ApiProperty()
+  paymentProvider!: string;
+
+  @Expose()
+  @ApiProperty()
   ownerUserId!: string;
 
   @Expose()

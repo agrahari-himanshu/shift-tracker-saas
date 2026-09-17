@@ -9,6 +9,7 @@ const CompaniesPage = lazy(() => import('@/pages/CompaniesPage').then((m) => ({ 
 const FeatureFlagsPage = lazy(() =>
   import('@/pages/FeatureFlagsPage').then((m) => ({ default: m.FeatureFlagsPage })),
 );
+const AuditLogPage = lazy(() => import('@/pages/AuditLogPage').then((m) => ({ default: m.AuditLogPage })));
 
 export function App() {
   return (
@@ -18,6 +19,7 @@ export function App() {
           <Route index element={<CompaniesPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/companies/:companyId/feature-flags" element={<FeatureFlagsPage />} />
+          <Route path="/audit-log" element={<AuditLogPage />} />
         </Routes>
       </Suspense>
     </AuthProvider>

@@ -151,7 +151,7 @@ export function ScheduleManagementView({ restaurantId }: ScheduleManagementViewP
 
       <ShiftFormDialog
         open={shiftDialog.isOpen}
-        staffList={staffList.map((staff) => ({ id: staff.id, name: staff.name }))}
+        staffList={staffList.map((staff) => ({ id: staff.id, name: staff.name, weeklyHourCap: staff.weeklyHourCap }))}
         initialValues={editingSlot ? { staffId: editingSlot.staffId, date: editingSlot.date } : undefined}
         isSubmitting={isSubmittingShift}
         onSubmit={handleShiftFormSubmit}

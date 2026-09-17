@@ -1,15 +1,18 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EMAIL_SUPPRESSION_REPOSITORY, EmailSuppressionProcessor } from '@shift-tracker/queue';
 import { NotificationsService } from './notifications.service';
 import { EMAIL_ADAPTER } from './adapters/email-adapter.interface';
 import { ConsoleEmailAdapter } from './adapters/console-email.adapter';
 import { SesEmailAdapter } from './adapters/ses-email.adapter';
-import { EmailSuppressionProcessor } from './email-suppression.processor';
+import { EmailSuppressionPrismaRepository } from './email-suppression-prisma.repository';
 
 @Module({
   providers: [
     NotificationsService,
     EmailSuppressionProcessor,
+    EmailSuppressionPrismaRepository,
+    { provide: EMAIL_SUPPRESSION_REPOSITORY, useClass: EmailSuppressionPrismaRepository },
     ConsoleEmailAdapter,
     SesEmailAdapter,
     {
