@@ -23,8 +23,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Frontend: packages/ui (TextField, DataTable, ConfirmDialog, StatusBadge, hooks)
 - Tests: 59/62 passing (47 e2e, 12 unit)
 
-**Startup:** Use `pnpm run start-all` to spin up the full stack (Docker, migrations, all dev servers).
-See `scripts/start-all.sh` for what it does.
+**Startup:** Use `pnpm run start-all` to spin up the full stack (Docker, migrations, all dev servers,
+including the `web-kiosk` skeleton on port 3003). See `scripts/start-all.sh` for what it does.
 
 ## What this project is
 

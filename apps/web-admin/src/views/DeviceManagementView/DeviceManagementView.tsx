@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Typography } from '@mui/material';
-import { Button, ConfirmDialog } from '@shift-tracker/ui';
+import { Button, ConfirmDialog, useToast } from '@shift-tracker/ui';
 import { useDeviceManagement } from '../../hooks/useDeviceManagement';
 import { DeviceCard } from '../../components/DeviceCard';
 import { EnrollmentCodeDisplay } from '../../components/EnrollmentCodeDisplay';
@@ -22,15 +22,18 @@ export function DeviceManagementView({ restaurantId }: DeviceManagementViewProps
   const [isGenerating, setIsGenerating] = useState(false);
   const [revokingDeviceId, setRevokingDeviceId] = useState<string | null>(null);
   const [isRevoking, setIsRevoking] = useState(false);
+  const toast = useToast();
 
   const handleGenerateCode = useCallback(async () => {
     setIsGenerating(true);
     try {
       await generateCode();
+    } catch {
+      toast.show('Failed to generate enrollment code', 'error');
     } finally {
       setIsGenerating(false);
     }
-  }, [generateCode]);
+  }, [generateCode, toast]);
 
   const handleConfirmRevoke = useCallback(async () => {
     if (!revokingDeviceId) return;
@@ -38,10 +41,12 @@ export function DeviceManagementView({ restaurantId }: DeviceManagementViewProps
     try {
       await revoke(revokingDeviceId);
       setRevokingDeviceId(null);
+    } catch {
+      toast.show('Failed to revoke device', 'error');
     } finally {
       setIsRevoking(false);
     }
-  }, [revoke, revokingDeviceId]);
+  }, [revoke, revokingDeviceId, toast]);
 
   return (
     <Root>

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
-import { theme } from '@shift-tracker/ui';
+import { theme, ToastHost } from '@shift-tracker/ui';
 import { DeviceManagementProvider } from '../../contexts/DeviceManagementContext';
 import { DeviceManagementView } from './DeviceManagementView';
 import { deviceService } from '../../services/deviceService';
@@ -26,6 +26,7 @@ const renderView = () =>
       <DeviceManagementProvider>
         <DeviceManagementView restaurantId="r1" />
       </DeviceManagementProvider>
+      <ToastHost />
     </ThemeProvider>,
   );
 
@@ -59,6 +60,20 @@ describe('DeviceManagementView', () => {
     expect(deviceService.generateEnrollmentCode).toHaveBeenCalledWith('r1');
   });
 
+  it('shows a toast and resets the button when generateCode fails', async () => {
+    const user = userEvent.setup();
+    (deviceService.listDevices as ReturnType<typeof vi.fn>).mockResolvedValue(devices);
+    (deviceService.generateEnrollmentCode as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('403'));
+    renderView();
+    await screen.findByText(/Device d1/);
+
+    const generateButton = screen.getByRole('button', { name: /generate code/i });
+    await user.click(generateButton);
+
+    expect(await screen.findByText(/failed to generate/i)).toBeInTheDocument();
+    await waitFor(() => expect(generateButton).not.toBeDisabled());
+  });
+
   it('revoking a device opens a ConfirmDialog, then calls the service on confirm', async () => {
     const user = userEvent.setup();
     (deviceService.listDevices as ReturnType<typeof vi.fn>).mockResolvedValue(devices);
@@ -73,5 +88,22 @@ describe('DeviceManagementView', () => {
 
     await user.click(within(dialog).getByRole('button', { name: /revoke/i }));
     await waitFor(() => expect(deviceService.revokeDevice).toHaveBeenCalledWith('d2'));
+  });
+
+  it('shows a toast and keeps the ConfirmDialog open when revoke fails', async () => {
+    const user = userEvent.setup();
+    (deviceService.listDevices as ReturnType<typeof vi.fn>).mockResolvedValue(devices);
+    (deviceService.revokeDevice as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('network error'));
+    renderView();
+    await screen.findByText(/Device d2/);
+
+    const revokeButtons = screen.getAllByRole('button', { name: /revoke/i });
+    await user.click(revokeButtons[1]);
+    const dialog = await screen.findByRole('dialog');
+
+    await user.click(within(dialog).getByRole('button', { name: /revoke/i }));
+
+    expect(await screen.findByText(/failed to revoke/i)).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });
