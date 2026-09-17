@@ -127,14 +127,14 @@ Status: Phases 1–7 Complete ✅ (backend + frontend implementation for Restaur
   - [x] Implement `SchedulesAiService` (Gemini integration, BullMQ job enqueueing) — `apps/api/src/schedules-ai/schedules-ai.service.ts` (2026-09-09 verification)
   - [x] Implement `POST /restaurants/:id/schedules/ai-generate` (returns `jobId`) — `schedules-ai.controller.ts` (2026-09-09 verification)
   - [x] Implement `POST /restaurants/:id/schedules/ai-generate/:jobId/publish` (converts draft to published) — `schedules-ai.controller.ts` (2026-09-09 verification)
-  - [x] Implement AI job processor (calls Gemini, parses response, creates draft `Shift` rows) — `apps/api/src/schedules-ai/ai-schedule.processor.ts` (2026-09-09 verification)
-  - [x] Implement draft-batch cleanup BullMQ job (soft-delete unpublished AI shifts >7 days old) — dispatched as `AI_DRAFT_CLEANUP_JOB_NAME` on the shared `timelog-housekeeping` queue, run by `apps/api/src/timelogs/abandoned-shift.processor.ts` (`AI_DRAFT_BATCH_MAX_AGE_MS = 7 days`, `AI_DRAFT_CLEANUP_INTERVAL_MS = 24h`) — see `abandoned-shift.queue.ts`'s doc comment for the 2026-09-08 product-owner decision to keep this off a separate `schedules-ai` queue (2026-09-09 verification)
+  - [x] Implement AI job processor (calls Gemini, parses response, creates draft `Shift` rows) — `packages/queue/src/ai-schedule/ai-schedule.processor.ts` (moved out of `apps/api/src/schedules-ai` in a later refactor; 2026-09-17 verification)
+  - [x] Implement draft-batch cleanup BullMQ job (soft-delete unpublished AI shifts >7 days old) — dispatched as `AI_DRAFT_CLEANUP_JOB_NAME` on the shared `timelog-housekeeping` queue, run by `packages/queue/src/abandoned-shift/abandoned-shift.processor.ts` (`AI_DRAFT_BATCH_MAX_AGE_MS = 7 days`, `AI_DRAFT_CLEANUP_INTERVAL_MS = 24h`) — see `abandoned-shift.queue.ts`'s doc comment for the 2026-09-08 product-owner decision to keep this off a separate `schedules-ai` queue (moved out of `apps/api/src/timelogs` in a later refactor; 2026-09-17 verification)
   - [x] Implement rate limiting: `throttle:ai-generate:<companyId>` (24h window) — `schedules-ai.controller.ts`/`schedules-ai.module.ts` (2026-09-09 verification)
   - [x] Implement `@RequiresFeature('AI_SCHEDULING')` gate — `schedules-ai.controller.ts` (2026-09-09 verification)
   - [x] Update audit logging for shift creation/updates — `Shift` is in `AuditMetadata.entityType`; `shifts.controller.ts` has `@Audit(...)` (2026-09-09 verification)
   - [x] Wire `shift.published` real-time event emission on manual Shift create/update and AI batch publish (`RealtimeGateway`, TDD §10 — 2026-09-09)
   - [x] Wire `schedule.ai_job.completed` real-time event emission on every AI job processor **success** path (`RealtimeGateway`, TDD §10 — 2026-09-09)
-  - [x] Wire `schedule.ai_job.failed` real-time event emission when BullMQ exhausts all 3 retry attempts on the AI job processor (`ai-schedule.processor.ts` `runGenerate`) — implemented: `REALTIME_EVENTS.SCHEDULE_AI_JOB_FAILED` (`apps/api/src/realtime/realtime.events.ts`) emitted via `@OnEvent` in `apps/api/src/realtime/realtime.gateway.ts` to the restaurant room; covered by `realtime-events.e2e-spec.ts`'s `schedule.ai_job.failed` describe block (2026-09-15 verification)
+  - [x] Wire `schedule.ai_job.failed` real-time event emission when BullMQ exhausts all 3 retry attempts on the AI job processor (`packages/queue/src/ai-schedule/ai-schedule.processor.ts` `runGenerate`) — implemented: `REALTIME_EVENTS.SCHEDULE_AI_JOB_FAILED` (`apps/api/src/realtime/realtime.events.ts`) emitted via `@OnEvent` in `apps/api/src/realtime/realtime.gateway.ts` to the restaurant room; covered by `realtime-events.e2e-spec.ts`'s `schedule.ai_job.failed` describe block (2026-09-15 verification)
 
 - [x] **Frontend Implementation (`web-admin`)**
   - [x] Build `ShiftBlock`, `WeeklyCalendarGrid` components — `apps/web-admin/src/components/ShiftBlock`, `components/WeeklyCalendarGrid` (2026-09-09 verification)
@@ -177,7 +177,7 @@ Status: Phases 1–7 Complete ✅ (backend + frontend implementation for Restaur
   - [x] Implement `PayrollAdjustmentPolicyService` (company/restaurant-level CRUD) — `apps/api/src/payroll-policies/payroll-policies.service.ts` + `company-payroll-policy.controller.ts` + `restaurant-payroll-policy.controller.ts` (2026-09-09 verification)
   - [x] Implement `PATCH /timelogs/:id/correct` (manual correction with audit capture) — `timelogs.controller.ts`/`timelogs.service.ts` (2026-09-09 verification)
   - [x] **Bug fix (found during Phase 6 Reporting work, decided by product-owner 2026-09-09):** `correct()` never clears `autoClosedAt` when a correction supplies `clockOutAt`. Per TDD §8.4's revision note, `autoClosedAt` is a live "still needs correction" flag, not a permanent historical marker — `correct()` must null it out whenever `dto.clockOutAt !== undefined` (both the reopen-to-`null` branch and the recompute branch), but leave it set if only `breakStartAt`/`breakEndAt` were corrected. Blocks the Phase 6 `pendingCorrectionCount` dashboard counter from ever reaching zero for rows a manager has actually fixed. **Fixed**: `TimeLogsService.correct()` (`apps/api/src/timelogs/timelogs.service.ts` ~line 308-346) now sets `autoClosedAt: null` whenever `dto.clockOutAt !== undefined`, `undefined` (untouched) otherwise; covered by `timelogs.e2e-spec.ts`'s "clears autoClosedAt when a correction supplies a real corrected clockOutAt" / "leaves autoClosedAt set when a correction only touches break times" / "clears autoClosedAt when a correction explicitly reopens the shift" (2026-09-09 verification)
-  - [x] Implement abandoned-shift alert scan (5-min BullMQ job; fires once per `TimeLog`) — `apps/api/src/timelogs/abandoned-shift.processor.ts`/`abandoned-shift.queue.ts` (`ALERT_SCAN_INTERVAL_MS = 5 * 60 * 1000`) (2026-09-09 verification)
+  - [x] Implement abandoned-shift alert scan (5-min BullMQ job; fires once per `TimeLog`) — `packages/queue/src/abandoned-shift/abandoned-shift.processor.ts`/`abandoned-shift.queue.ts` (`ALERT_SCAN_INTERVAL_MS = 5 * 60 * 1000`) (moved out of `apps/api/src/timelogs` in a later refactor; 2026-09-17 verification)
   - [x] Implement abandoned-shift safety-net auto-close (hourly BullMQ job; 16h cap) — same processor (`AUTO_CLOSE_INTERVAL_MS = 60 * 60 * 1000`, `AUTO_CLOSE_HARD_CAP_MINUTES = 16 * 60`) (2026-09-09 verification)
   - [x] Implement weekly-hour-cap alert (at clock-out, if `weeklyHourCap` exceeded) — TDD §8.5, `TimeLogsService.clockOut()` (2026-09-09)
   - [x] Implement `WeeklyHourCapService.getWeekToDatePaidMinutes()` — `apps/api/src/timelogs/weekly-hour-cap.service.ts` (2026-09-09)
@@ -246,7 +246,7 @@ Status: Phases 1–7 Complete ✅ (backend + frontend implementation for Restaur
   - [x] Build `PayrollReportView` (date-range state + fetch + export button) — `apps/web-admin/src/views/PayrollReportView` (2026-09-09 verification)
   - [x] Build `PayrollReportPage` (route: `/restaurants/:restaurantId/reports/payroll`) — `apps/web-admin/src/pages/PayrollReportPage`, routed in `App.tsx` (2026-09-09 verification)
   - [x] Build `DashboardPage` (route: `/companies/:companyId/dashboard`) — implemented as `DashboardSummaryPage` at `/companies/:companyId/reports/dashboard` (same feature, different route/name) (2026-09-09 verification)
-  - [x] Implement `useReporting` hook (fetch JSON, fetch CSV via authenticated blob download) — `apps/web-admin/src/views/DashboardSummaryView/useReporting.ts` (2026-09-09 verification)
+  - [x] Implement `useReporting` hook (fetch JSON, fetch CSV via authenticated blob download) — `apps/web-admin/src/hooks/useReporting.ts` (moved out of `views/DashboardSummaryView` in a later refactor; 2026-09-17 verification)
   - [x] Implement CSV download via `URL.createObjectURL` + synthetic `<a download>` click — `useReporting.ts` (2026-09-09 verification)
 
 - [x] **Testing**
@@ -305,11 +305,11 @@ Status: Phases 1–7 Complete ✅ (backend + frontend implementation for Restaur
   - [x] **CLOSED 2026-09-15**: `tenant-isolation.e2e-spec.ts` now has a dedicated `describe('billing models (Subscription/Invoice/PaymentMethod) tenant isolation')` block covering cross-tenant RLS blocking/same-tenant allowing for `Subscription`/`Invoice` (2026-09-15 verification)
 
 - [x] **Implement `PaymentProviderAdapter` interface**
-  - [x] Define interface methods: `createCustomer`, `createCheckoutSession`, `cancelSubscription`, `changePlan`, `verifyWebhookSignature`, `parseWebhookEvent` — `apps/api/src/billing/payment-provider.adapter.ts`
+  - [x] Define interface methods: `createCustomer`, `createCheckoutSession`, `cancelSubscription`, `changePlan`, `verifyWebhookSignature`, `parseWebhookEvent` — `packages/payment-providers/src/payment-provider.adapter.ts` (moved out of `apps/api/src/billing` in the B1 adapter-extraction refactor; 2026-09-17 verification)
   - [x] Define `NormalizedBillingEvent` types — same file, 7-member discriminated union
 
 - [x] **Implement `StripeAdapter`**
-  - [x] Implement all interface methods against Stripe SDK — `apps/api/src/billing/stripe.adapter.ts`
+  - [x] Implement all interface methods against Stripe SDK — `packages/payment-providers/src/providers/stripe/stripe.adapter.ts` (moved out of `apps/api/src/billing` in the B1 adapter-extraction refactor; 2026-09-17 verification)
   - [x] Implement webhook signature verification (HMAC) — `stripe.webhooks.constructEvent`
   - [x] Map Stripe events to `NormalizedBillingEvent` — 7 event types mapped, unmapped types throw rather than guess
 
@@ -321,7 +321,7 @@ Status: Phases 1–7 Complete ✅ (backend + frontend implementation for Restaur
   - [x] **RESOLVED (product-owner, 2026-09-09) and now implemented (2026-09-15 verification)**: the previously-open TRIALING-vs-ACTIVE tension between TDD §7.4 and BILLING_FDD §7 is decided and documented in both docs — status branches on the resolved plan's `trialDays`, not on whether `requestedPlanKey` was given: `trialDays > 0` → `TRIALING`/`trialEndsAt = now + plan.trialDays`; `trialDays = 0` (FREE's case, always) → `ACTIVE`/`trialEndsAt = null`. The listener is now implemented — `apps/api/src/billing/company-created.listener.ts` (`@OnEvent('company.created')`), created via `AuthService.signup` now `await`ing `eventEmitter.emitAsync('company.created', ...)` (race-condition-free, `apps/api/src/auth/auth.service.ts`) — and covered by `company-created.listener.spec.ts`.
 
 - [x] **Testing**
-  - [x] Stripe adapter contract suite (all methods return expected types) — `apps/api/src/billing/stripe.adapter.spec.ts`, 17 tests, mocked Stripe SDK
+  - [x] Stripe adapter contract suite (all methods return expected types) — `packages/payment-providers/src/providers/stripe/stripe.adapter.spec.ts` (moved out of `apps/api/src/billing` in the B1 adapter-extraction refactor; 2026-09-17 verification), 17 tests, mocked Stripe SDK
   - [x] Feature flag resolution: override → plan.featureKeys → catalog default — pre-existing `apps/api/src/feature-flags/feature-flag.service.spec.ts`, re-verified passing unchanged
   - [x] Test-double `PlanContextResolver`: `{ hasActivePlan: true, featureKeys: [] }` does NOT enable `Feature.defaultEnabled=true` features — same file, existing test; also added an equivalent assertion in `billing-plan-context.resolver.spec.ts` for the real resolver
 
