@@ -1,0 +1,97 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Single EC2 instance running Postgres + Redis + the api container via docker-compose,
+  standing in for ECS Fargate/RDS/ElastiCache until there's real traffic. Depends on the
+  network stack (01-network.yaml) via cross-stack exports.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Description: Stack name of the deployed 01-network.yaml stack.
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    Description: Free-tier-eligible by default; bump later if/when traffic justifies it.
+
+Resources:
+  KeyPair:
+    Type: AWS::EC2::KeyPair
+    Properties:
+      KeyName: shift-tracker-minimal-key
+      KeyFormat: pem
+      Tags:
+        - Key: Name
+          Value: shift-tracker-minimal-key
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: shift-tracker-minimal-ec2-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: SesSendOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ses:SendEmail
+                  - ses:SendRawEmail
+                Resource: '*'
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref InstanceRole
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyPair
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-PublicSubnetId'
+      SecurityGroupIds:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-SecurityGroupId'
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            DeleteOnTermination: true
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y docker git
+          systemctl enable docker
+          systemctl start docker
+          usermod -aG docker ec2-user
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 \
+            -o /usr/local/lib/docker/cli-plugins/docker-compose
+          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+      Tags:
+        - Key: Name
+          Value: shift-tracker-minimal-host
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  InstancePublicIp:
+    Value: !GetAtt Instance.PublicIp
+  KeyPairId:
+    Value: !GetAtt KeyPair.KeyPairId
+    Description: Use with `aws ssm get-parameter` (see infra/cloudformation/README.md) to retrieve the private key.

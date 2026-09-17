@@ -1,0 +1,109 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  S3 static website hosting (no CloudFront yet) for web-admin, web-platform, and
+  web-kiosk. Bucket names are parameterized so they stay stable if a CloudFront
+  distribution is added in front of them later.
+
+Parameters:
+  WebAdminBucketName:
+    Type: String
+    Default: shift-tracker-web-admin
+  WebPlatformBucketName:
+    Type: String
+    Default: shift-tracker-web-platform
+  WebKioskBucketName:
+    Type: String
+    Default: shift-tracker-web-kiosk
+
+Resources:
+  WebAdminBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref WebAdminBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+
+  WebAdminBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebAdminBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PublicReadGetObject
+            Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub '${WebAdminBucket.Arn}/*'
+
+  WebPlatformBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref WebPlatformBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+
+  WebPlatformBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebPlatformBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PublicReadGetObject
+            Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub '${WebPlatformBucket.Arn}/*'
+
+  WebKioskBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref WebKioskBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+
+  WebKioskBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebKioskBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PublicReadGetObject
+            Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub '${WebKioskBucket.Arn}/*'
+
+Outputs:
+  WebAdminBucketName:
+    Value: !Ref WebAdminBucket
+  WebAdminWebsiteUrl:
+    Value: !GetAtt WebAdminBucket.WebsiteURL
+  WebPlatformBucketName:
+    Value: !Ref WebPlatformBucket
+  WebPlatformWebsiteUrl:
+    Value: !GetAtt WebPlatformBucket.WebsiteURL
+  WebKioskBucketName:
+    Value: !Ref WebKioskBucket
+  WebKioskWebsiteUrl:
+    Value: !GetAtt WebKioskBucket.WebsiteURL

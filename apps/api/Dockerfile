@@ -23,7 +23,7 @@ RUN pnpm --filter api exec prisma generate
 RUN pnpm --filter api build
 
 # Runtime stage
-FROM node:24-alpine
+FROM node:24-alpine AS runtime
 
 WORKDIR /app
 
