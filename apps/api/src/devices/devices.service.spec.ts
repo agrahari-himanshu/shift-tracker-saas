@@ -71,22 +71,45 @@ describe('DevicesService.generateEnrollmentCode (TDD §9 step 1)', () => {
 });
 
 describe('DevicesService.redeemEnrollmentCode (TDD §9 step 2, FDD §7.3)', () => {
+  // `bootstrapLookup()` (apps/api/src/common/prisma/bootstrap-lookup.ts) runs
+  // `prisma.$transaction([prisma.$executeRaw\`SELECT set_config(...)\`, buildQuery()])` — the
+  // array form, not the callback form — so the stub's `$transaction` must handle both: the
+  // array form used by the bootstrap lookup itself, and the callback form used by
+  // `redeemEnrollmentCode`'s own code-consumption + Device-creation transaction below.
   function makePrismaStub(opts: {
-    row?: { id: string; restaurantId: string; companyId: string; consumedAt: Date | null; expiresAt: Date } | null;
+    row?: {
+      id: string;
+      restaurantId: string;
+      companyId: string;
+      consumedAt: Date | null;
+      expiresAt: Date;
+      restaurantName?: string;
+    } | null;
     companyStatus?: string;
     updatedRows?: number;
   }) {
-    const executeRaw = jest.fn(async (strings: any) => {
+    const executeRawInTx = jest.fn(async (strings: any) => {
       const sql = Array.isArray(strings) ? strings.join('') : String(strings);
       if (sql.includes('UPDATE "DeviceEnrollmentCode"')) return opts.updatedRows ?? 1;
       return 1;
     });
+    const row = opts.row
+      ? { ...opts.row, restaurant: { name: opts.row.restaurantName ?? 'Roundhay' } }
+      : null;
     return {
-      $queryRaw: jest.fn(async () => (opts.row ? [opts.row] : [])),
+      $executeRaw: jest.fn(async () => 1),
+      deviceEnrollmentCode: {
+        findFirst: jest.fn(async () => row),
+      },
       company: {
         findUniqueOrThrow: jest.fn(async () => ({ id: opts.row?.companyId, status: opts.companyStatus ?? 'ACTIVE' })),
       },
-      $transaction: jest.fn(async (fn: any) => fn({ $executeRaw: executeRaw })),
+      $transaction: jest.fn(async (arg: any) => {
+        if (Array.isArray(arg)) {
+          return Promise.all(arg);
+        }
+        return arg({ $executeRaw: executeRawInTx });
+      }),
     };
   }
 
@@ -96,6 +119,7 @@ describe('DevicesService.redeemEnrollmentCode (TDD §9 step 2, FDD §7.3)', () =
     companyId: 'company-1',
     consumedAt: null,
     expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    restaurantName: 'Roundhay',
   };
 
   it('throws EnrollmentCodeInvalidException when no code matches', async () => {
@@ -151,6 +175,7 @@ describe('DevicesService.redeemEnrollmentCode (TDD §9 step 2, FDD §7.3)', () =
 
     expect(result.companyId).toBe('company-1');
     expect(result.restaurantId).toBe('restaurant-1');
+    expect(result.restaurantName).toBe('Roundhay');
     expect(result.id).toBeDefined();
     expect(result.deviceToken).toMatch(/^signed:/);
     const payload = JSON.parse(result.deviceToken.replace('signed:', ''));

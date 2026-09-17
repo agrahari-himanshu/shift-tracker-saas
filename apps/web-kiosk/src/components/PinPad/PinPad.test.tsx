@@ -8,9 +8,9 @@ import { PinPad } from './PinPad';
 const renderWithTheme = (component: React.ReactNode) => render(<ThemeProvider theme={theme}>{component}</ThemeProvider>);
 
 describe('PinPad', () => {
-  it('renders the masked value using one dot per entered digit', () => {
-    renderWithTheme(<PinPad value="12" onDigit={vi.fn()} onBackspace={vi.fn()} onClear={vi.fn()} />);
-    expect(screen.getByTestId('pin-pad-display')).toHaveTextContent('••');
+  it('renders one dot indicator per maxLength position', () => {
+    renderWithTheme(<PinPad value="12" maxLength={4} onDigit={vi.fn()} onBackspace={vi.fn()} onClear={vi.fn()} />);
+    expect(screen.getByTestId('pin-pad-dots').children).toHaveLength(4);
   });
 
   it('calls onDigit with the pressed digit', async () => {

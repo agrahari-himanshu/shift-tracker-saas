@@ -13,6 +13,7 @@ import createContainer from 'constate';
 function useDeviceContextValue() {
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
+  const [restaurantName, setRestaurantName] = useState<string | null>(null);
   const [deviceToken, setDeviceToken] = useState<string | null>(null);
 
   return {
@@ -20,6 +21,8 @@ function useDeviceContextValue() {
     setDeviceId,
     restaurantId,
     setRestaurantId,
+    restaurantName,
+    setRestaurantName,
     deviceToken,
     setDeviceToken,
     isEnrolled: Boolean(deviceId && deviceToken),

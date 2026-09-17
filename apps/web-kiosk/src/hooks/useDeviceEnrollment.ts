@@ -31,8 +31,17 @@ function errorMessageFor(err: unknown): string {
  * hydrate/redeem into hooks that could drift on what "enrolled" means.
  */
 export function useDeviceEnrollment() {
-  const { deviceId, setDeviceId, restaurantId, setRestaurantId, deviceToken, setDeviceToken, isEnrolled } =
-    useDeviceContext();
+  const {
+    deviceId,
+    setDeviceId,
+    restaurantId,
+    setRestaurantId,
+    restaurantName,
+    setRestaurantName,
+    deviceToken,
+    setDeviceToken,
+    isEnrolled,
+  } = useDeviceContext();
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,10 +50,11 @@ export function useDeviceEnrollment() {
     if (stored) {
       setDeviceId(stored.deviceId);
       setRestaurantId(stored.restaurantId);
+      setRestaurantName(stored.restaurantName ?? null);
       setDeviceToken(stored.deviceToken);
     }
     // Hydrate once, on mount, from whatever this physical device persisted last time.
-  }, [setDeviceId, setRestaurantId, setDeviceToken]);
+  }, [setDeviceId, setRestaurantId, setRestaurantName, setDeviceToken]);
 
   const redeem = useCallback(async (code: string) => {
     setIsRedeeming(true);
@@ -53,19 +63,25 @@ export function useDeviceEnrollment() {
       const result = await deviceService.redeem(code);
       // `DeviceRedeemResponseDto`'s device identifier field is `id` (TDD §13),
       // not `deviceId` — normalize to `deviceTokenStore`'s shape here.
-      const enrollment = { deviceId: result.id, restaurantId: result.restaurantId, deviceToken: result.deviceToken };
+      const enrollment = {
+        deviceId: result.id,
+        restaurantId: result.restaurantId,
+        restaurantName: result.restaurantName,
+        deviceToken: result.deviceToken,
+      };
       deviceTokenStore.set(enrollment);
       setDeviceId(enrollment.deviceId);
       setRestaurantId(enrollment.restaurantId);
+      setRestaurantName(enrollment.restaurantName ?? null);
       setDeviceToken(enrollment.deviceToken);
     } catch (err) {
       setError(errorMessageFor(err));
     } finally {
       setIsRedeeming(false);
     }
-  }, [setDeviceId, setRestaurantId, setDeviceToken]);
+  }, [setDeviceId, setRestaurantId, setRestaurantName, setDeviceToken]);
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { deviceId, restaurantId, deviceToken, isEnrolled, isRedeeming, error, redeem, clearError };
+  return { deviceId, restaurantId, restaurantName, deviceToken, isEnrolled, isRedeeming, error, redeem, clearError };
 }

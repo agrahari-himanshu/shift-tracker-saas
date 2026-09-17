@@ -22,6 +22,10 @@ export class DeviceRedeemResponseDto extends BaseDto {
   restaurantId!: string;
 
   @Expose()
+  @ApiProperty()
+  restaurantName!: string;
+
+  @Expose()
   @ApiProperty({ description: 'Long-lived, signed device JWT. Store it; it is the only credential issued.' })
   deviceToken!: string;
 }

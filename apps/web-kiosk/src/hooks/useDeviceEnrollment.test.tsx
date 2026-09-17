@@ -28,15 +28,17 @@ describe('useDeviceEnrollment', () => {
   });
 
   it('hydrates from a previously persisted enrollment on mount', () => {
-    deviceTokenStore.set({ deviceId: 'd1', restaurantId: 'r1', deviceToken: 'jwt-abc' });
+    deviceTokenStore.set({ deviceId: 'd1', restaurantId: 'r1', restaurantName: 'Roundhay', deviceToken: 'jwt-abc' });
     const { result } = renderHook(() => useDeviceEnrollment(), { wrapper });
     expect(result.current.isEnrolled).toBe(true);
+    expect(result.current.restaurantName).toBe('Roundhay');
   });
 
-  it('redeem() persists the returned token and marks the device enrolled', async () => {
+  it('redeem() persists the returned token, restaurant name, and marks the device enrolled', async () => {
     (deviceService.redeem as ReturnType<typeof vi.fn>).mockResolvedValue({
       id: 'd1',
       restaurantId: 'r1',
+      restaurantName: 'Roundhay',
       deviceToken: 'jwt-abc',
     });
     const { result } = renderHook(() => useDeviceEnrollment(), { wrapper });
@@ -47,7 +49,13 @@ describe('useDeviceEnrollment', () => {
 
     expect(deviceService.redeem).toHaveBeenCalledWith('482913');
     expect(result.current.isEnrolled).toBe(true);
-    expect(deviceTokenStore.get()).toEqual({ deviceId: 'd1', restaurantId: 'r1', deviceToken: 'jwt-abc' });
+    expect(result.current.restaurantName).toBe('Roundhay');
+    expect(deviceTokenStore.get()).toEqual({
+      deviceId: 'd1',
+      restaurantId: 'r1',
+      restaurantName: 'Roundhay',
+      deviceToken: 'jwt-abc',
+    });
   });
 
   it('redeem() surfaces an "already consumed" error without enrolling', async () => {
