@@ -88,9 +88,74 @@ services:
       NODE_ENV: production
       PORT: 3000
       LOG_LEVEL: info
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+      OTEL_SERVICE_NAME: shift-tracker-api
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: shift-tracker-loki
+    restart: always
+    networks:
+      - shift-tracker
+    volumes:
+      - ./infra/observability/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: shift-tracker-tempo
+    restart: always
+    networks:
+      - shift-tracker
+    volumes:
+      - ./infra/observability/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    command: -config.file=/etc/tempo.yaml
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    container_name: shift-tracker-promtail
+    restart: always
+    networks:
+      - shift-tracker
+    volumes:
+      - ./infra/observability/promtail-config.yaml:/etc/promtail/config.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./.logs:/host-logs:ro
+    command: -config.file=/etc/promtail/config.yaml
+    depends_on:
+      - loki
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: shift-tracker-grafana
+    restart: always
+    networks:
+      - shift-tracker
+    ports:
+      - '3010:3000'
+    environment:
+      # Minimum bar decided in INFRASTRUCTURE_FDD.md §12: a strong generated password
+      # via env var, not the default admin/admin. Full VPN/SSH-tunnel lockdown is a
+      # follow-up open item, not a blocker for this round.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - loki
+      - tempo
 
 volumes:
   postgres_data:
     name: shift-tracker-postgres-data
   redis_data:
     name: shift-tracker-redis-data
+  loki_data:
+    name: shift-tracker-loki-data
+  tempo_data:
+    name: shift-tracker-tempo-data
+  grafana_data:
+    name: shift-tracker-grafana-data

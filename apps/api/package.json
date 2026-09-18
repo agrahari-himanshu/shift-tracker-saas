@@ -6,8 +6,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "nest build",
-    "start": "node --no-warnings dist/apps/api/src/main.js",
-    "dev": "nest build && node --no-warnings dist/apps/api/src/main.js",
+    "start": "node --no-warnings --require @shift-tracker/observability/register dist/apps/api/src/main.js",
+    "dev": "nest build && node --no-warnings --require @shift-tracker/observability/register dist/apps/api/src/main.js",
     "lint": "eslint \"src/**/*.ts\" --max-warnings=0",
     "test": "jest --passWithNoTests",
     "test:watch": "jest --watch",
@@ -35,6 +35,7 @@
     "@shift-tracker/decorators": "workspace:*",
     "@shift-tracker/exceptions": "workspace:*",
     "@shift-tracker/logging": "workspace:*",
+    "@shift-tracker/observability": "workspace:*",
     "@shift-tracker/payment-providers": "workspace:*",
     "@shift-tracker/queue": "workspace:*",
     "@shift-tracker/rate-limiter": "workspace:*",

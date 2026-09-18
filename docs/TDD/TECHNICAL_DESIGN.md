@@ -957,7 +957,9 @@ Same DTO classes also carry `@nestjs/swagger`'s `@ApiProperty()` — three decor
 
 ## 14. Logging & Observability
 
-*Revision note: this section previously specced Pino shipping to Grafana Loki via a Promtail/Vector sidecar or Kubernetes daemonset. That contradicted `INFRASTRUCTURE_FDD.md` §8, which specs CloudWatch Logs and never provisions or costs a Loki stack — and "daemonset" is a Kubernetes concept that doesn't map to ECS Fargate (`INFRASTRUCTURE_FDD.md` §2), which has no nodes to run one on. Flagged in review; rewritten below to target CloudWatch, which `INFRASTRUCTURE_FDD.md` already provisions and costs.*
+*Revision note (2026-09-18): the original Loki rejection recorded below is now **superseded**. `INFRASTRUCTURE_FDD.md` §8 has been amended (product-owner decision, same date) to adopt a self-hosted Grafana + Loki + Tempo stack via docker-compose on the EC2 host that's actually running today, replacing CloudWatch Logs for log storage and adding OpenTelemetry-based tracing to Tempo. The rejection's ground (2) — "daemonset doesn't map to ECS Fargate" — no longer applies because the deployed target isn't ECS Fargate; it's a single EC2 instance already running containers via `docker-compose.prod.yml` (`INFRASTRUCTURE_FDD.md` §1's 2026-09-17 revision note). Ground (1), the CloudWatch contradiction, is resolved because CloudWatch-for-logs is itself what's being superseded. §14.1/§14.2/§14.3/§14.4 below are rewritten accordingly. The original rejection text is preserved below for history:*
+
+*Original revision note (superseded): this section previously specced Pino shipping to Grafana Loki via a Promtail/Vector sidecar or Kubernetes daemonset. That contradicted `INFRASTRUCTURE_FDD.md` §8, which specs CloudWatch Logs and never provisions or costs a Loki stack — and "daemonset" is a Kubernetes concept that doesn't map to ECS Fargate (`INFRASTRUCTURE_FDD.md` §2), which has no nodes to run one on. Flagged in review; rewritten below to target CloudWatch, which `INFRASTRUCTURE_FDD.md` already provisions and costs.*
 
 **Library:** [`nestjs-pino`](https://github.com/iamolegga/nestjs-pino) (wraps [Pino](https://getpino.io/)) replaces Nest's default console logger app-wide, in `apps/api` only — the three frontends are out of scope for this backend-logging design. Pino is chosen over Winston for this stack specifically because it's the lowest-overhead structured (JSON) logger available for Node, which matters on the hot path (every punch/clock-in request is logged) — not a stylistic preference. This choice is independent of the backend below: Pino just writes structured JSON to stdout; nothing about it assumes Loki or CloudWatch.
 
@@ -994,7 +996,9 @@ LoggerModule.forRootAsync({
 })
 ```
 
-Production emits raw JSON lines to stdout (no `pino-pretty` transport — that's dev-only, since pretty-printing costs throughput and containers don't need human formatting). This is the entire integration point with the log backend, and it requires **zero extra infrastructure**: the ECS Fargate task definition's `awslogs` log driver (`INFRASTRUCTURE_FDD.md` §2/§6) captures container stdout directly and ships it to **CloudWatch Logs** — no sidecar, no daemonset, nothing new to provision, run, or pay for beyond what's already in the infra plan. The app never talks to CloudWatch directly, holds no AWS credentials for logging, and has no CloudWatch-specific code — the log driver is a task-definition setting, not application code. Querying/alerting happens via **CloudWatch Logs Insights** (its query language, not LogQL) and **CloudWatch Alarms** against Insights queries.
+Production emits raw JSON lines to stdout (no `pino-pretty` transport — that's dev-only, since pretty-printing costs throughput and containers don't need human formatting). The app itself still knows nothing about the log backend — it just writes stdout, exactly as before. What changed is what reads that stdout: per `INFRASTRUCTURE_FDD.md` §8 (amended 2026-09-18), a **Promtail** container running alongside `api` in the same `docker-compose.prod.yml` on the EC2 host tails the container's stdout and ships it to **Grafana Loki**. The app never talks to Loki directly, holds no Loki-specific credentials, and has no Loki-specific code — Promtail's scrape config is infra, not application code. Querying/alerting happens via **Grafana** (LogQL against Loki), superseding the CloudWatch Logs Insights approach this section previously specced.
+
+Distributed tracing is added alongside logging in this revision: an **OpenTelemetry** SDK is initialized in `apps/api`, auto-instrumenting HTTP/Prisma/Redis calls and exporting spans via OTLP to **Tempo** (same docker-compose stack). The active span's `traceId`/`spanId` are injected into the Pino logger context per-request, so every log line carries them automatically — see §14.2.
 
 ### 14.2 Field contract
 
@@ -1009,21 +1013,25 @@ Because Logs Insights queries and Alarms match on exact field names, these names
 | `userId` / `deviceId` | Whichever principal type made the request (§6) |
 | `statusCode`, `responseTimeMs` | From `pinoHttp`'s automatic request/response log |
 | `err` | Full error object (message, stack, code) — only present on error-level logs |
+| `traceId` | OpenTelemetry trace ID for the active span covering this request — sourced from the OTel SDK's active context, never set manually. Enables log↔trace correlation in Grafana against Tempo. |
+| `spanId` | OpenTelemetry span ID for the specific span active when the log line was emitted — same sourcing as `traceId`. |
 
 ### 14.3 Scope: distinct from `AuditLog`
 
 This logger and the `AuditLog` Postgres table (§13.3) are both "logs" in casual speech but serve different audiences and retention — don't conflate them when extending either:
 
-| | Pino → CloudWatch Logs | `AuditLog` table |
+| | Pino → Loki (via Promtail) | `AuditLog` table |
 |---|---|---|
 | Audience | Platform engineering/ops | Platform Admin console (FDD §9.1), and implicitly the company itself |
 | Content | Operational: errors, latency, request traces | Compliance: who changed what tenant-scoped entity, when |
-| Retention | Short (CloudWatch log-group retention policy, e.g. 30 days) | Permanent, queryable per-company |
+| Retention | Short (Loki retention policy — 7 days per `INFRASTRUCTURE_FDD.md` §12) | Permanent, queryable per-company |
 | Cross-tenant visibility | Yes, to ops, since it's not exposed to customers | No — scoped like any other tenant data (§4) when ever exposed to a company |
 
 ### 14.4 Deferred (not built now)
 
-Metrics beyond CloudWatch's own ECS/RDS/ElastiCache service metrics (`INFRASTRUCTURE_FDD.md` §8), and distributed tracing (e.g. AWS X-Ray or an OpenTelemetry-compatible APM), are natural next steps on the same AWS-native stack, but nothing beyond structured logging is being built until a concrete need for one of those is raised — matches `INFRASTRUCTURE_FDD.md` §8's own "explicitly deferred" framing for tracing/APM; noted here only so the seam isn't rediscovered from scratch later.
+*Revision note (2026-09-18): distributed tracing is **no longer deferred** — it's built in this revision via the OpenTelemetry SDK → Tempo path described in §14.1/§14.2 above, per `INFRASTRUCTURE_FDD.md` §8. Only metrics remain deferred below.*
+
+Metrics (a Prometheus/Mimir-style backend, or equivalent) are a natural next step on the same self-hosted stack, but nothing metrics-shaped is being built until a concrete need is raised — same YAGNI framing `INFRASTRUCTURE_FDD.md` §8 already applies ("metrics remain deferred"); noted here only so the seam isn't rediscovered from scratch later.
 
 ## 15. Testing Plan (elaborates FDD §11)
 

@@ -41,9 +41,21 @@ GitHub Actions, gated by Turborepo's affected-graph so an unaffected app doesn't
 
 ## 8. Observability
 
-- Structured JSON logs → CloudWatch Logs.
-- Metrics via CloudWatch (ECS/RDS/ElastiCache built-in service metrics) for v1.
-- Distributed tracing/APM is **explicitly deferred** — not designed now. Add a vendor (e.g. an OpenTelemetry-compatible APM) if/when an actual performance problem needs it; building tracing infrastructure speculatively isn't justified yet.
+*Revision note (2026-09-18): supersedes the CloudWatch-Logs-for-logs decision below and reverses `TDD/TECHNICAL_DESIGN.md` §14's Loki rejection. That rejection had two grounds: (1) it contradicted this section's CloudWatch commitment, and (2) "daemonset" doesn't map to the ECS Fargate target in §2 — no nodes to run one on. Ground (2) no longer describes what's actually deployed: §1's own 2026-09-17 revision note establishes that the real current target is a single EC2 instance running `docker-compose.prod.yml`, not ECS Fargate. Against that target, Grafana/Loki/Tempo aren't a Kubernetes concept being forced onto a container platform — they're three more containers in a compose file that already runs containers. Ground (1) is resolved by this revision directly superseding the CloudWatch-for-logs line. Decision: self-hosted Grafana + Loki + Tempo via docker-compose on the current EC2 target.*
+
+- **Logs:** Grafana **Loki**, fed by **Promtail** shipping the existing Pino JSON stdout from the `api` container (`TDD/TECHNICAL_DESIGN.md` §14) — no change to the app's logging code, only to where the bytes end up. Supersedes CloudWatch Logs for log storage/query.
+- **Traces:** Grafana **Tempo**, fed by an OpenTelemetry SDK added to `apps/api`, exporting spans via OTLP. Pino log lines gain `traceId`/`spanId` fields (sourced from the active OTel span, not manually set) so a log line and a trace can be correlated inside Grafana. This is the resolution of §12's previously-open "APM/tracing vendor choice" item.
+- **Grafana** is the single query/visualization surface over both (LogQL against Loki, trace search/service graph against Tempo) — self-hosted, same docker-compose, same EC2 host.
+- **Metrics remain deferred.** Nothing here adds Prometheus/Mimir or any metrics backend — only basic host/container-level signals (already available via `docker stats`/CloudWatch agent if enabled) exist for v1. Same YAGNI framing as before: add a metrics backend only when a concrete need for one is in front of us.
+
+### 8.1 Physical data flow
+
+- App (`apps/api`) writes structured JSON to stdout (unchanged) → **Promtail** (running as a sibling container in the same compose file) tails the container's log output and pushes it to **Loki**.
+- App exports trace spans via **OTLP** directly to **Tempo**'s OTLP receiver — no separate shipper needed for traces, unlike logs.
+- **Grafana** is configured with both as datasources; log↔trace correlation in the UI is via the `traceId`/`spanId` fields Promtail/Loki index off the log lines.
+- All four processes (Grafana, Loki, Tempo, Promtail) run as additional services in the same `docker-compose.prod.yml` already running Postgres/Redis/api on the EC2 host (§1's revision note) — no new hosts, no Kubernetes.
+
+**Revisit trigger:** this is a decision scoped to the current EC2-single-host reality, not a permanent architecture. If/when the ECS Fargate/ALB/RDS/ElastiCache target in §2 is ever actually built, revisit whether self-hosting Grafana/Loki/Tempo still makes sense on that target (a managed alternative, e.g. AWS-native tracing, or a hosted Grafana Cloud tier, may be worth re-costing at that point) versus keeping it — not a foregone reversal either way, just a checkpoint tied to §1's own "move to the documented design once real traffic/revenue justifies the cost" trigger.
 
 ## 9. Local Development
 
@@ -66,8 +78,11 @@ Nothing previously provisioned the transactional email that `TDD/TECHNICAL_DESIG
 ## 12. Open Items
 
 - Multi-region / disaster-recovery beyond single-region Multi-AZ — not designed now.
-- APM/tracing vendor choice, once distributed tracing is actually needed (§8).
 - Read-replica trigger threshold for RDS, once real read-load data exists to set it against.
+- **Loki/Tempo retention window and disk budget on the EC2 host.** Decided 2026-09-18, same revision as §8: start with **7-day log retention** (Loki `limits_config.retention_period`) and **72h trace retention** (Tempo `compactor.compaction.block_retention`). Cheap defaults, not a hard commitment — both are single config values, easy to widen later if a real need (e.g. an incident post-mortem needing older data) shows up. Not left open because a reasonable starting point exists; revisit only if disk pressure or an actual retention need arises.
+- **Grafana production authentication/network exposure.** Decided 2026-09-18: the default `admin/admin` credential on an internet-facing port is **not acceptable** even for this low-stakes, no-production-users stage — it's a trivially discoverable open door to logs/traces that may contain request metadata. Minimum bar for this round: a strong generated password supplied via env var (`GF_SECURITY_ADMIN_PASSWORD`) at container start, not committed to the repo (same `.env`-on-instance handling as other secrets per §5's current interim state). Full lockdown (VPN- or SSH-tunnel-only access, no public port at all) is **not** required to unblock this work and stays open below as a follow-up — the env-var password is judged sufficient given the same "no real traffic yet" reasoning already applied to the rest of the EC2 interim tier (§1).
+  - Follow-up (still open): VPN/SSH-tunnel-only network lockdown for the Grafana port, before real customer data is flowing through the logs/traces it exposes.
+- **Promtail's maintenance-only status.** Promtail is accepted as the log shipper for this round despite being in maintenance mode with Grafana Labs steering users toward **Grafana Alloy** as its eventual replacement. This is a known, accepted future migration, not a blocker — Promtail still receives security/bug fixes and the migration path (swapping the shipper container, not the Loki/Grafana side) is low-risk to defer. Revisit if Promtail reaches actual end-of-life or a bug requires it.
 - **BullMQ worker process split.** `TDD/TECHNICAL_DESIGN.md` §16 runs the worker in-process with the HTTP server in dev and flags a production split (separate ECS Fargate service/task, so a slow Gemini call can't starve HTTP request-handling capacity) as not yet decided here. Decide before Phase 5 (AI scheduling) carries real traffic.
 - **India data residency (DPDP Act).** `BILLING_FDD.md` explicitly targets Razorpay to serve India-based companies, but this document's single-region AWS assumption (§2–§4) has no data-residency differentiation by customer region. Razorpay as a payment provider does not by itself address where the underlying application/tenant data physically resides. Revisit before actively selling into India — likely a second AWS region (e.g. `ap-south-1`) with per-company region assignment at signup, not designed here.
 

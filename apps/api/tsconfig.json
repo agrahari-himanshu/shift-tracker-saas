@@ -13,6 +13,7 @@
       "@shift-tracker/decorators": ["../../packages/decorators/src"],
       "@shift-tracker/exceptions": ["../../packages/exceptions/src"],
       "@shift-tracker/logging": ["../../packages/logging/src"],
+      "@shift-tracker/observability": ["../../packages/observability/src"],
       "@shift-tracker/types": ["../../packages/types/src"]
     },
     "skipLibCheck": true,

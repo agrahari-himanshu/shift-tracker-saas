@@ -22,7 +22,7 @@ if ! docker info > /dev/null 2>&1; then
 fi
 
 # Start Docker containers
-echo -e "${BLUE}📦 Starting Docker containers (PostgreSQL, Redis, Adminer)...${NC}"
+echo -e "${BLUE}📦 Starting Docker containers (PostgreSQL, Redis, Adminer, Grafana/Loki/Tempo/Promtail)...${NC}"
 docker-compose up -d
 sleep 3
 
@@ -41,6 +41,8 @@ if [ ! -f "apps/api/.env" ]; then
   cat > apps/api/.env << 'EOF'
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/shift_tracker
 PRISMA_DIRECT_URL=postgresql://postgres:postgres@localhost:5432/shift_tracker
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+OTEL_SERVICE_NAME=shift-tracker-api
 EOF
   echo -e "${GREEN}✅ .env created${NC}"
 fi
@@ -57,27 +59,32 @@ echo ""
 echo -e "${BLUE}🎯 Starting all services...${NC}"
 echo ""
 
+# .logs/ (not /tmp — not guaranteed to be inside Docker Desktop's file-sharing
+# allowlist) so the promtail container can tail these bare-process logs and ship
+# them to Loki alongside the containerized services' logs.
+mkdir -p .logs
+
 # Backend API
 echo -e "${BLUE}▶️  Starting Backend API (port 3000)...${NC}"
-pnpm --filter api dev > /tmp/shift-tracker-api.log 2>&1 &
+pnpm --filter api dev > .logs/api.log 2>&1 &
 API_PID=$!
 echo -e "${GREEN}✅ Backend API (PID: $API_PID)${NC}"
 
 # web-admin
 echo -e "${BLUE}▶️  Starting web-admin (port 3001)...${NC}"
-pnpm --filter web-admin dev > /tmp/shift-tracker-web-admin.log 2>&1 &
+pnpm --filter web-admin dev > .logs/web-admin.log 2>&1 &
 ADMIN_PID=$!
 echo -e "${GREEN}✅ web-admin (PID: $ADMIN_PID)${NC}"
 
 # web-platform
 echo -e "${BLUE}▶️  Starting web-platform (port 3002)...${NC}"
-pnpm --filter web-platform dev > /tmp/shift-tracker-web-platform.log 2>&1 &
+pnpm --filter web-platform dev > .logs/web-platform.log 2>&1 &
 PLATFORM_PID=$!
 echo -e "${GREEN}✅ web-platform (PID: $PLATFORM_PID)${NC}"
 
 # web-kiosk
 echo -e "${BLUE}▶️  Starting web-kiosk (port 3003)...${NC}"
-pnpm --filter web-kiosk dev > /tmp/shift-tracker-web-kiosk.log 2>&1 &
+pnpm --filter web-kiosk dev > .logs/web-kiosk.log 2>&1 &
 KIOSK_PID=$!
 echo -e "${GREEN}✅ web-kiosk (PID: $KIOSK_PID)${NC}"
 
@@ -103,6 +110,7 @@ echo -e "${BLUE}Backend Services:${NC}"
 echo -e "  🔌 API (NestJS):               ${GREEN}http://localhost:3000${NC}"
 echo -e "  📚 Swagger Docs:               ${GREEN}http://localhost:3000/api${NC}"
 echo -e "  💾 Database (Adminer):         ${GREEN}http://localhost:8080${NC}"
+echo -e "  📊 Grafana (logs + traces):    ${GREEN}http://localhost:3010${NC}"
 echo ""
 echo -e "${BLUE}Infrastructure (External Access):${NC}"
 echo -e "  🐘 PostgreSQL:                 ${GREEN}localhost:5432${NC}"

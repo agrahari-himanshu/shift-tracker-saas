@@ -1,0 +1,27 @@
+{
+  "name": "@shift-tracker/observability",
+  "version": "1.0.0",
+  "type": "commonjs",
+  "private": true,
+  "description": "OpenTelemetry tracing bootstrap for Shift Tracker",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./register": "./dist/tracing/tracing.js"
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.52.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.55.0",
+    "@opentelemetry/resources": "^1.28.0",
+    "@opentelemetry/sdk-node": "^0.55.0",
+    "@opentelemetry/semantic-conventions": "^1.28.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4"
+  }
+}

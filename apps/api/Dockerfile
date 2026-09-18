@@ -23,8 +23,10 @@ RUN pnpm install --frozen-lockfile
 # Generate Prisma client
 RUN pnpm exec prisma generate --schema=prisma/schema.prisma
 
-# Build application
-RUN pnpm --filter api build
+# Build application (the "..." suffix also builds apps/api's workspace deps' own
+# dist/ output, e.g. @shift-tracker/logging and @shift-tracker/observability — plain
+# `--filter api` only builds apps/api itself, leaving deps' dist/ missing at runtime)
+RUN pnpm --filter api... build
 
 # Runtime stage
 FROM node:24-alpine AS runtime
@@ -66,4 +68,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
 EXPOSE 3000
 
 ENTRYPOINT ["/usr/bin/dumb-init", "--"]
-CMD ["node", "apps/api/dist/apps/api/src/main.js"]
+CMD ["node", "--require", "@shift-tracker/observability/register", "apps/api/dist/apps/api/src/main.js"]
