@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  SES domain identity + DKIM for the Shift Tracker sending domain. NOT deployed as part
+  of the initial rollout — no domain has been chosen yet. Deploy this once a domain
+  exists; IAM permission to call SES (ses:SendEmail/SendRawEmail) is already granted to
+  the EC2 instance role in 02-compute.yaml, independent of this template.
+
+  If HostedZoneId is supplied, the verification TXT record and the 3 DKIM CNAME records
+  are created automatically in Route 53. If omitted, the DKIM tokens are surfaced as
+  Outputs for manual entry at whatever DNS host is in use.
+
+Parameters:
+  DomainName:
+    Type: String
+    Description: Sending domain/subdomain, e.g. mail.example.com
+  HostedZoneId:
+    Type: String
+    Default: ''
+    Description: Optional Route 53 hosted zone ID for DomainName. Leave blank if DNS is not in Route 53.
+
+Conditions:
+  HasHostedZone: !Not [!Equals [!Ref HostedZoneId, '']]
+
+Resources:
+  EmailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: !Ref DomainName
+      DkimSigningAttributes:
+        NextSigningKeyLength: RSA_2048_BIT
+
+  DkimRecord1:
+    Type: AWS::Route53::RecordSet
+    Condition: HasHostedZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !GetAtt EmailIdentity.DkimDNSTokenName1
+      Type: CNAME
+      TTL: '300'
+      ResourceRecords:
+        - !GetAtt EmailIdentity.DkimDNSTokenValue1
+
+  DkimRecord2:
+    Type: AWS::Route53::RecordSet
+    Condition: HasHostedZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !GetAtt EmailIdentity.DkimDNSTokenName2
+      Type: CNAME
+      TTL: '300'
+      ResourceRecords:
+        - !GetAtt EmailIdentity.DkimDNSTokenValue2
+
+  DkimRecord3:
+    Type: AWS::Route53::RecordSet
+    Condition: HasHostedZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !GetAtt EmailIdentity.DkimDNSTokenName3
+      Type: CNAME
+      TTL: '300'
+      ResourceRecords:
+        - !GetAtt EmailIdentity.DkimDNSTokenValue3
+
+Outputs:
+  DkimToken1:
+    Value: !GetAtt EmailIdentity.DkimDNSTokenName1
+  DkimToken2:
+    Value: !GetAtt EmailIdentity.DkimDNSTokenName2
+  DkimToken3:
+    Value: !GetAtt EmailIdentity.DkimDNSTokenName3
+  Note:
+    Value: >-
+      SES starts in sandbox mode (can only send to verified addresses). Request
+      production access via the SES console/API once ready for real signups
+      (docs/INFRASTRUCTURE_FDD.md §11).

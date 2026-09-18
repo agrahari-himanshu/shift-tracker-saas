@@ -1,0 +1,96 @@
+# Standalone production compose file for the single-EC2 minimal-cost deployment.
+# Not an override of docker-compose.yml (Compose's list-merge semantics — ports,
+# volumes, profiles — append rather than replace, which fights a prod override), so
+# postgres/redis are redefined here directly instead. Kept in sync manually with
+# docker-compose.yml's postgres/redis config.
+#
+# Usage on the EC2 host:
+#   docker compose -f docker-compose.prod.yml up -d --build
+
+networks:
+  shift-tracker:
+    name: shift-tracker-net
+    driver: bridge
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: shift-tracker-db
+    hostname: db.shift-tracker
+    restart: always
+    networks:
+      shift-tracker:
+        aliases:
+          - postgres
+          - db.shift-tracker
+    environment:
+      POSTGRES_DB: shift_tracker
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
+      POSTGRES_INITDB_ARGS: -c shared_preload_libraries=
+      # Read by docker/init-app-role.sh to set the app role's password on first init —
+      # without this, the script silently falls back to its dev default regardless of
+      # what DATABASE_URL below actually uses, and the api container can never authenticate.
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init-app-role.sh:/docker-entrypoint-initdb.d/10-init-app-role.sh
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: shift-tracker-cache
+    hostname: cache.shift-tracker
+    restart: always
+    networks:
+      shift-tracker:
+        aliases:
+          - redis
+          - cache.shift-tracker
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: runtime
+    container_name: shift-tracker-api
+    hostname: api.shift-tracker
+    restart: always
+    networks:
+      shift-tracker:
+        aliases:
+          - api
+          - api.shift-tracker
+    ports:
+      - '3000:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - apps/api/.env
+    environment:
+      DATABASE_URL: postgresql://shift_tracker_app:${POSTGRES_APP_PASSWORD}@postgres:5432/shift_tracker
+      PRISMA_DIRECT_URL: postgresql://postgres:${POSTGRES_SUPERUSER_PASSWORD}@postgres:5432/shift_tracker
+      REDIS_URL: redis://redis:6379
+      NODE_ENV: production
+      PORT: 3000
+      LOG_LEVEL: info
+
+volumes:
+  postgres_data:
+    name: shift-tracker-postgres-data
+  redis_data:
+    name: shift-tracker-redis-data

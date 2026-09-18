@@ -7,6 +7,8 @@ Relationship to core FDD: resolves the "deployment target" open item left in `FE
 
 The core FDD assumed Docker images per app but deliberately left the hosting target undecided. This document makes that decision concrete: **AWS**, containerized where a container makes sense, static hosting where it doesn't.
 
+*Revision note (2026-09-17): a minimal-cost tier was stood up ahead of the design below, specifically because there are no production users yet. It substitutes for §2–§4's compute/data/networking and for §7's per-environment design: one EC2 instance runs Postgres + Redis + the api container via `docker-compose.prod.yml` (no ECS Fargate, no ALB, no RDS, no ElastiCache, no NAT gateway, single environment only); the three frontends are served from S3 static website hosting (no CloudFront yet); SES send permissions are provisioned but domain verification is deferred until a sending domain is chosen; secrets live in a plain `.env` file on the instance rather than Secrets Manager; CI/CD deploy automation (§6) is not implemented — deploys are manual via `scripts/deploy-api.sh`/`scripts/deploy-frontends.sh`. All of it is provisioned via CloudFormation (`infra/cloudformation/`, see its `README.md`), not console click-ops. This is a temporary substitution, not a change to the target below — move to the documented design once real traffic/revenue justifies the cost.*
+
 ## 2. Compute
 
 - **`apps/api` (NestJS)** — ECS Fargate, behind an Application Load Balancer. No server management; task count scales independently of the frontends.
