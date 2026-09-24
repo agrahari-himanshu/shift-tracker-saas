@@ -29,6 +29,10 @@ function useAuthContextValue({
   // /login until the one-time silent-refresh bootstrap (`useAuth().bootstrap`)
   // has had a chance to restore a session from the httpOnly refresh cookie.
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  // TDD §6.8 — held transiently between `POST /auth/login` returning
+  // `mfaRequired: true` and the follow-up `POST /auth/mfa/challenge`. Never
+  // persisted; cleared on successful challenge or if the user backs out.
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
 
   return {
     user,
@@ -41,6 +45,8 @@ function useAuthContextValue({
     setIsLoading,
     isBootstrapping,
     setIsBootstrapping,
+    mfaChallengeToken,
+    setMfaChallengeToken,
   };
 }
 

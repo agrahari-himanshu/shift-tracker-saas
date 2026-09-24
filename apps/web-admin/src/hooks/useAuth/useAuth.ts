@@ -76,17 +76,16 @@ export function useAuth() {
       setIsLoading(true);
       try {
         const response = await authService.signup(body);
-        setAccessToken(response.accessToken);
-        setUser(response.user ?? null);
-        setMemberships(response.memberships ?? []);
-        setRestaurantAssignments(response.restaurantAssignments ?? []);
-        wsClient.connect();
+        // Signup never comes back with `mfaRequired` (a brand-new account has
+        // nothing enrolled yet) — always the full-session outcome, so this
+        // can reuse `applySession` directly.
+        applySession(response);
         return response;
       } finally {
         setIsLoading(false);
       }
     },
-    [setIsLoading, setUser, setMemberships, setRestaurantAssignments],
+    [setIsLoading, applySession],
   );
 
   const login = useCallback(

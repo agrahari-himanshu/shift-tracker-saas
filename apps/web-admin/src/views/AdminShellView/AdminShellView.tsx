@@ -78,6 +78,16 @@ export function AdminShellView({ children }: AdminShellViewProps) {
         },
       );
     }
+    // Account security (MFA, TDD §6.8) is available to any authenticated
+    // user regardless of `companyId` resolution — access-symmetry (FDD §7.4)
+    // means it needs to be as easy to find as any other nav item, not tucked
+    // behind a company-scoped section.
+    items.push({
+      key: 'security',
+      label: 'Security',
+      href: '/account/security',
+      isActive: location.pathname === '/account/security',
+    });
     return items;
   }, [companyId, location.pathname]);
 

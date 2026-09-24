@@ -46,6 +46,9 @@ const TimeLogsEditorPage = lazy(() =>
 const BillingSettingsPage = lazy(() =>
   import('@/pages/BillingSettingsPage').then((m) => ({ default: m.BillingSettingsPage })),
 );
+const MfaSettingsPage = lazy(() =>
+  import('@/pages/MfaSettingsPage').then((m) => ({ default: m.MfaSettingsPage })),
+);
 
 /**
  * Runs the one-time silent-refresh bootstrap (`useAuth().bootstrap`) before
@@ -93,6 +96,7 @@ export function App() {
               <Route path="/restaurants/:restaurantId/reports/payroll" element={<PayrollReportPage />} />
               <Route path="/companies/:companyId/reports/dashboard" element={<DashboardSummaryPage />} />
               <Route path="/billing" element={<BillingSettingsPage />} />
+              <Route path="/account/security" element={<MfaSettingsPage />} />
             </Routes>
           </Suspense>
         </AuthBootstrap>
