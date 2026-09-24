@@ -125,6 +125,7 @@ export class AbandonedShiftHandler implements AbandonedShiftHandlers {
       await runWithTenantContext({ companyId }, async () => {
         const overdueTimeLogs = await this.prisma.timeLog.findMany({
           where: { clockOutAt: null, isDeleted: false, clockInAt: { lt: cutoff } },
+          include: { breaks: true },
         });
 
         for (const timeLog of overdueTimeLogs) {
@@ -133,8 +134,7 @@ export class AbandonedShiftHandler implements AbandonedShiftHandlers {
           const { breakMinutes, paidMinutes } = computePaidMinutes({
             clockInAt: timeLog.clockInAt,
             clockOutAt,
-            breakStartAt: timeLog.breakStartAt,
-            breakEndAt: timeLog.breakEndAt,
+            breaks: timeLog.breaks,
             policy,
           });
 

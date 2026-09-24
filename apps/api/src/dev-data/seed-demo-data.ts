@@ -46,6 +46,7 @@ const PLANS: Array<{
   trialDays: number;
   maxRestaurants: number | null;
   maxStaffPerRestaurant: number | null;
+  aiGenerationsPerMonth: number | null;
   featureKeys: string[];
 }> = [
   {
@@ -57,6 +58,7 @@ const PLANS: Array<{
     trialDays: 0,
     maxRestaurants: 1,
     maxStaffPerRestaurant: 10,
+    aiGenerationsPerMonth: 10,
     featureKeys: [],
   },
   {
@@ -68,6 +70,7 @@ const PLANS: Array<{
     trialDays: 14,
     maxRestaurants: 10,
     maxStaffPerRestaurant: 100,
+    aiGenerationsPerMonth: 200,
     featureKeys: ['AI_SCHEDULING', 'DEVICE_AUTH_TOKENS', 'PAYROLL_ADJUSTMENTS'],
   },
   {
@@ -79,6 +82,7 @@ const PLANS: Array<{
     trialDays: 14,
     maxRestaurants: null,
     maxStaffPerRestaurant: null,
+    aiGenerationsPerMonth: null,
     featureKeys: ['AI_SCHEDULING', 'DEVICE_AUTH_TOKENS', 'PAYROLL_ADJUSTMENTS'],
   },
 ];
@@ -136,11 +140,13 @@ function applyRounding(minutes: number, increment: number, direction: RoundingDi
   }
 }
 
+// TDD §8.1 revision note (2026-09-24): "multiple breaks per shift" replaces the single
+// breakStartAt/breakEndAt pair with a `breaks` array summed across every closed entry — mirrors
+// payroll-adjustment.calculator.ts's own change.
 function computeDemoPaidMinutes(
   clockInAt: Date,
   clockOutAt: Date,
-  breakStartAt: Date | null,
-  breakEndAt: Date | null,
+  breaks: { breakStartAt: Date; breakEndAt: Date | null }[],
   policy: DemoPolicy | null,
 ): { breakMinutes: number; paidMinutes: number } {
   const rawMinutes = Math.floor((clockOutAt.getTime() - clockInAt.getTime()) / 60_000);
@@ -149,8 +155,10 @@ function computeDemoPaidMinutes(
     adjustedMinutes = applyRounding(rawMinutes, policy.roundingIncrementMinutes, policy.roundingDirection, policy.gracePeriodMinutes);
   }
   let breakMinutes = 0;
-  if (breakStartAt && breakEndAt) {
-    breakMinutes = Math.floor((breakEndAt.getTime() - breakStartAt.getTime()) / 60_000);
+  for (const b of breaks) {
+    if (b.breakStartAt && b.breakEndAt) {
+      breakMinutes += Math.floor((b.breakEndAt.getTime() - b.breakStartAt.getTime()) / 60_000);
+    }
   }
   if (breakMinutes === 0 && policy?.autoDeductBreakThresholdMinutes != null && adjustedMinutes > policy.autoDeductBreakThresholdMinutes) {
     breakMinutes = policy.autoDeductBreakMinutes;
@@ -215,6 +223,7 @@ async function main() {
           trialDays: plan.trialDays,
           maxRestaurants: plan.maxRestaurants,
           maxStaffPerRestaurant: plan.maxStaffPerRestaurant,
+          aiGenerationsPerMonth: plan.aiGenerationsPerMonth,
           featureKeys: plan.featureKeys,
         },
       });
@@ -619,7 +628,12 @@ async function main() {
               const clockOutAt = new Date(shift.endTime.getTime() + 6 * 60_000);
               const breakStartAt = new Date(clockInAt.getTime() + 4 * 60 * 60_000);
               const breakEndAt = new Date(breakStartAt.getTime() + 30 * 60_000);
-              const { breakMinutes, paidMinutes } = computeDemoPaidMinutes(clockInAt, clockOutAt, breakStartAt, breakEndAt, restaurantPolicySnapshot);
+              const { breakMinutes, paidMinutes } = computeDemoPaidMinutes(
+                clockInAt,
+                clockOutAt,
+                [{ breakStartAt, breakEndAt }],
+                restaurantPolicySnapshot,
+              );
               await prisma.timeLog.create({
                 data: {
                   restaurantId: restaurant.id,
@@ -627,8 +641,7 @@ async function main() {
                   staffId: staff.id,
                   clockInAt,
                   clockOutAt,
-                  breakStartAt,
-                  breakEndAt,
+                  breaks: { create: [{ breakStartAt, breakEndAt }] },
                   breakMinutes,
                   paidMinutes,
                   adjustmentPolicySnapshot: restaurantPolicySnapshot as unknown as object,
@@ -640,7 +653,7 @@ async function main() {
               // Fully completed, no explicit break, auto-deduct fallback fires
               const clockInAt = new Date(shift.startTime.getTime());
               const clockOutAt = new Date(shift.endTime.getTime());
-              const { breakMinutes, paidMinutes } = computeDemoPaidMinutes(clockInAt, clockOutAt, null, null, restaurantPolicySnapshot);
+              const { breakMinutes, paidMinutes } = computeDemoPaidMinutes(clockInAt, clockOutAt, [], restaurantPolicySnapshot);
               await prisma.timeLog.create({
                 data: {
                   restaurantId: restaurant.id,
@@ -648,8 +661,6 @@ async function main() {
                   staffId: staff.id,
                   clockInAt,
                   clockOutAt,
-                  breakStartAt: null,
-                  breakEndAt: null,
                   breakMinutes,
                   paidMinutes,
                   adjustmentPolicySnapshot: restaurantPolicySnapshot as unknown as object,
@@ -661,7 +672,7 @@ async function main() {
               // Abandoned shift, auto-closed by the §8.4 safety net
               const clockInAt = new Date(shift.startTime.getTime());
               const autoClosedAt = new Date(shift.startTime.getTime() + 16 * 60 * 60_000);
-              const { breakMinutes, paidMinutes } = computeDemoPaidMinutes(clockInAt, autoClosedAt, null, null, restaurantPolicySnapshot);
+              const { breakMinutes, paidMinutes } = computeDemoPaidMinutes(clockInAt, autoClosedAt, [], restaurantPolicySnapshot);
               await prisma.timeLog.create({
                 data: {
                   restaurantId: restaurant.id,
@@ -669,8 +680,6 @@ async function main() {
                   staffId: staff.id,
                   clockInAt,
                   clockOutAt: autoClosedAt,
-                  breakStartAt: null,
-                  breakEndAt: null,
                   breakMinutes,
                   paidMinutes,
                   adjustmentPolicySnapshot: restaurantPolicySnapshot as unknown as object,
@@ -690,8 +699,6 @@ async function main() {
                   staffId: staff.id,
                   clockInAt,
                   clockOutAt: null,
-                  breakStartAt: null,
-                  breakEndAt: null,
                   breakMinutes: null,
                   paidMinutes: null,
                   adjustmentPolicySnapshot: Prisma.JsonNull,

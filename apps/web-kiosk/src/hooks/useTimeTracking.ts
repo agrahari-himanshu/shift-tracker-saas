@@ -23,7 +23,10 @@ const STATUS_UNKNOWN_MESSAGE = 'Status unknown — ask your manager to confirm.'
  */
 function deriveStatus(timeLog: TimeLogResponseDto): ClockStatus {
   if (timeLog.clockOutAt) return 'CLOCKED_OUT';
-  if (timeLog.breakStartAt && !timeLog.breakEndAt) return 'ON_BREAK';
+  // TDD §8.1 revision note (2026-09-24): "multiple breaks per shift" replaced the flat
+  // breakStartAt/breakEndAt pair with a `breaks` array — ON_BREAK means any Break row with
+  // breakEndAt still null (an open break), matching staff.service.ts's server-side derivation.
+  if (timeLog.breaks.some((b) => b.breakEndAt === null)) return 'ON_BREAK';
   return 'CLOCKED_IN';
 }
 

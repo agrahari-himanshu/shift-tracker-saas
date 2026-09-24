@@ -205,13 +205,17 @@ export class StaffService {
 
     const openTimeLog = await this.prisma.timeLog.findFirst({
       where: { staffId, restaurantId, clockOutAt: null },
+      include: { breaks: true },
     });
 
     if (!openTimeLog) {
       return { staffId, status: 'CLOCKED_OUT' as const, timeLog: null };
     }
 
-    const status = openTimeLog.breakStartAt && !openTimeLog.breakEndAt ? ('ON_BREAK' as const) : ('CLOCKED_IN' as const);
+    // "ON_BREAK" now means "this TimeLog has any Break row with breakEndAt IS NULL" (TDD §8.1
+    // revision note, 2026-09-24 — multiple breaks per shift), not a single flat breakStartAt/
+    // breakEndAt pair.
+    const status = openTimeLog.breaks.some((b) => b.breakEndAt === null) ? ('ON_BREAK' as const) : ('CLOCKED_IN' as const);
     return { staffId, status, timeLog: openTimeLog };
   }
 }

@@ -37,8 +37,6 @@ export const TimeLogCorrectionDialog = memo(function TimeLogCorrectionDialog({
       values: {
         clockInAt: '',
         clockOutAt: '',
-        breakStartAt: '',
-        breakEndAt: '',
         reason: '',
         ...initialValues,
       },
@@ -84,32 +82,10 @@ export const TimeLogCorrectionDialog = memo(function TimeLogCorrectionDialog({
               />
             )}
           />
-          <Controller
-            name="breakStartAt"
-            control={control}
-            render={({ field }) => (
-              <TextField
-                label="Break start"
-                value={field.value ?? ''}
-                onChange={field.onChange}
-                error={formState.errors.breakStartAt?.message}
-                disabled={isSubmitting}
-              />
-            )}
-          />
-          <Controller
-            name="breakEndAt"
-            control={control}
-            render={({ field }) => (
-              <TextField
-                label="Break end"
-                value={field.value ?? ''}
-                onChange={field.onChange}
-                error={formState.errors.breakEndAt?.message}
-                disabled={isSubmitting}
-              />
-            )}
-          />
+          {/* TODO(frontend-engineer): break correction (breakStartAt/breakEndAt) removed here —
+              CorrectTimeLogRequestDto is now clockInAt/clockOutAt-only pending a product-owner
+              decision on a multi-break correction API shape (see the DTO's doc comment,
+              multiple-breaks-per-shift task, 2026-09-24). */}
           <Controller
             name="reason"
             control={control}

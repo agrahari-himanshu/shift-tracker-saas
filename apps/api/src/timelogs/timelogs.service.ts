@@ -8,6 +8,7 @@ import {
   BreakStateConflictException,
   InvalidPinException,
   NoOpenTimeLogException,
+  PayrollPeriodLockedException,
 } from '@shift-tracker/exceptions';
 import { CorrectTimeLogRequestDto } from '@shift-tracker/types';
 import { PrismaService } from '../common/prisma/prisma.service';
@@ -49,7 +50,7 @@ export class TimeLogsService {
 
   /** TDD §4.3 — cross-tenant access to an existing TimeLog returns 404, never 403. */
   async getById(timeLogId: string) {
-    const timeLog = await this.prisma.timeLog.findUnique({ where: { id: timeLogId } });
+    const timeLog = await this.prisma.timeLog.findUnique({ where: { id: timeLogId }, include: { breaks: true } });
     if (!timeLog) throw new NotFoundException();
     return timeLog;
   }
@@ -58,6 +59,7 @@ export class TimeLogsService {
     return this.prisma.timeLog.findMany({
       where: { restaurantId, ...(staffId ? { staffId } : {}) },
       orderBy: { clockInAt: 'desc' },
+      include: { breaks: true },
     });
   }
 
@@ -102,6 +104,7 @@ export class TimeLogsService {
           deviceId,
           clockInAt: new Date(),
         },
+        include: { breaks: true },
       });
       this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: timeLog.id });
       return timeLog;
@@ -143,6 +146,7 @@ export class TimeLogsService {
 
     const openTimeLog = await this.prisma.timeLog.findFirst({
       where: { staffId, restaurantId, clockOutAt: null },
+      include: { breaks: true },
     });
     if (!openTimeLog) {
       throw new NoOpenTimeLogException();
@@ -153,8 +157,7 @@ export class TimeLogsService {
     const { breakMinutes, paidMinutes } = computePaidMinutes({
       clockInAt: openTimeLog.clockInAt,
       clockOutAt,
-      breakStartAt: openTimeLog.breakStartAt,
-      breakEndAt: openTimeLog.breakEndAt,
+      breaks: openTimeLog.breaks,
       policy,
     });
 
@@ -209,7 +212,7 @@ export class TimeLogsService {
         });
       }
 
-      return tx.timeLog.findUniqueOrThrow({ where: { id: openTimeLog.id } });
+      return tx.timeLog.findUniqueOrThrow({ where: { id: openTimeLog.id }, include: { breaks: true } });
     });
 
     this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: updated.id });
@@ -224,27 +227,34 @@ export class TimeLogsService {
   }
 
   /**
-   * TDD §5's `POST /staff/:id/break-start`. FDD's multi-break-shift support is explicitly out
-   * of scope (product-owner escalation item, not decided here) — this codebase supports at
-   * most one explicit break per open shift, so a second break-start on the same open TimeLog is
-   * rejected rather than silently overwriting the first one's start time.
+   * TDD §5's `POST /staff/:id/break-start`. "Multiple breaks per shift" is now in scope (FDD
+   * §3/§4.2/§6, TDD §3's `Break` model, revision-noted 2026-09-24) — a break-start creates a
+   * new `Break` row rather than writing a flat pair onto `TimeLog`. A second break-start is
+   * only rejected while a previous break is still open (no `breakEndAt` yet) — that's still a
+   * genuine state conflict (you can't start a second break before ending the first), not a
+   * multi-break restriction.
    */
   async breakStart(staffId: string, restaurantId: string, pin: string) {
     await this.verifyStaffAndPin(staffId, restaurantId, pin);
 
     const openTimeLog = await this.prisma.timeLog.findFirst({
       where: { staffId, restaurantId, clockOutAt: null },
+      include: { breaks: { orderBy: { breakStartAt: 'desc' }, take: 1 } },
     });
     if (!openTimeLog) {
       throw new NoOpenTimeLogException();
     }
-    if (openTimeLog.breakStartAt) {
+    const [mostRecentBreak] = openTimeLog.breaks;
+    if (mostRecentBreak && mostRecentBreak.breakEndAt === null) {
       throw new BreakStateConflictException('A break has already been started for this shift.');
     }
 
-    const updated = await this.prisma.timeLog.update({
+    await this.prisma.break.create({
+      data: { timeLogId: openTimeLog.id, breakStartAt: new Date() },
+    });
+    const updated = await this.prisma.timeLog.findUniqueOrThrow({
       where: { id: openTimeLog.id },
-      data: { breakStartAt: new Date() },
+      include: { breaks: true },
     });
     this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: updated.id });
     return updated;
@@ -255,96 +265,141 @@ export class TimeLogsService {
 
     const openTimeLog = await this.prisma.timeLog.findFirst({
       where: { staffId, restaurantId, clockOutAt: null },
+      include: { breaks: { orderBy: { breakStartAt: 'desc' }, take: 1 } },
     });
     if (!openTimeLog) {
       throw new NoOpenTimeLogException();
     }
-    if (!openTimeLog.breakStartAt) {
+    const [mostRecentBreak] = openTimeLog.breaks;
+    if (!mostRecentBreak) {
       throw new BreakStateConflictException('No break is currently in progress for this shift.');
     }
-    if (openTimeLog.breakEndAt) {
+    if (mostRecentBreak.breakEndAt !== null) {
       throw new BreakStateConflictException('The break for this shift has already ended.');
     }
 
-    const updated = await this.prisma.timeLog.update({
-      where: { id: openTimeLog.id },
+    await this.prisma.break.update({
+      where: { id: mostRecentBreak.id },
       data: { breakEndAt: new Date() },
+    });
+    const updated = await this.prisma.timeLog.findUniqueOrThrow({
+      where: { id: openTimeLog.id },
+      include: { breaks: true },
     });
     this.emitTimeLogUpdated({ restaurantId, staffId, timeLogId: updated.id });
     return updated;
   }
 
   /**
-   * TDD §8.3 — `PATCH /timelogs/:id/correct`. `clockInAt`/`clockOutAt`/`breakStartAt`/
-   * `breakEndAt` as originally recorded are never overwritten silently: the pre-correction row
-   * is captured by `AuditLogInterceptor` (`captureBeforeModel: 'timeLog'`), not by this method —
-   * this method's own job is just recomputing `breakMinutes`/`paidMinutes`/
-   * `adjustmentPolicySnapshot` from the corrected times via the exact same §8.1 formula, and
-   * re-resolving the policy fresh (not reusing the original snapshot — TDD §8.3: "writes the
+   * TDD §8.3 — `PATCH /timelogs/:id/correct`. `clockInAt`/`clockOutAt`/`breaks` as originally
+   * recorded are never overwritten silently: the pre-correction row (including its prior
+   * `Break` rows) is captured by `AuditLogInterceptor` (`captureBeforeModel: 'timeLog'`), not by
+   * this method — this method's own job is just recomputing `breakMinutes`/`paidMinutes`/
+   * `adjustmentPolicySnapshot` from the corrected times/breaks via the exact same §8.1 formula,
+   * and re-resolving the policy fresh (not reusing the original snapshot — TDD §8.3: "writes the
    * new ... adjustmentPolicySnapshot").
+   *
+   * *Revision note (2026-09-24):* `breaks`, when supplied, is a **full replacement** of the
+   * `TimeLog`'s `Break` rows — existing rows are deleted and the supplied set inserted, inside
+   * the same transaction as the recomputation/update (not a per-`Break`-id patch), per §8.3's
+   * 2026-09-24 revision note. `autoClosedAt` is unaffected by a breaks-only correction — it only
+   * clears when `dto.clockOutAt !== undefined`, unchanged from §8.4's existing rule.
+   *
+   * *Revision note (2026-09-24, payroll period locking):* before any of the above runs, this
+   * resolves whether a `PayrollPeriod` covering this `TimeLog`'s `clockInAt` exists for its
+   * restaurant and is `LOCKED`. If so, the correction is refused (409, `PayrollPeriodLockedException`)
+   * — never silently applied — same fail-closed default as TDD §4.1. This query goes through
+   * the normal tenant-scoped `PrismaService` (the ambient tenant context is already established
+   * by `TenantGuard` for this admin-facing route), not a raw query. Only `LOCKED` blocks; `OPEN`
+   * or no covering period at all is unaffected.
    */
   async correct(timeLogId: string, dto: CorrectTimeLogRequestDto) {
-    if (
-      dto.clockInAt === undefined &&
-      dto.clockOutAt === undefined &&
-      dto.breakStartAt === undefined &&
-      dto.breakEndAt === undefined
-    ) {
-      throw new BadRequestException('At least one of clockInAt/clockOutAt/breakStartAt/breakEndAt must be provided.');
+    const existing = await this.getById(timeLogId);
+
+    const lockedPeriod = await this.prisma.payrollPeriod.findFirst({
+      where: {
+        restaurantId: existing.restaurantId,
+        periodStart: { lte: existing.clockInAt },
+        periodEnd: { gte: existing.clockInAt },
+        status: 'LOCKED',
+      },
+    });
+    if (lockedPeriod) {
+      throw new PayrollPeriodLockedException();
     }
 
-    const existing = await this.getById(timeLogId);
+    if (dto.clockInAt === undefined && dto.clockOutAt === undefined && dto.breaks === undefined) {
+      throw new BadRequestException('At least one of clockInAt/clockOutAt/breaks must be provided.');
+    }
 
     const clockInAt = dto.clockInAt !== undefined ? new Date(dto.clockInAt) : existing.clockInAt;
     const clockOutAt = dto.clockOutAt !== undefined ? (dto.clockOutAt === null ? null : new Date(dto.clockOutAt)) : existing.clockOutAt;
-    const breakStartAt =
-      dto.breakStartAt !== undefined ? (dto.breakStartAt === null ? null : new Date(dto.breakStartAt)) : existing.breakStartAt;
-    const breakEndAt = dto.breakEndAt !== undefined ? (dto.breakEndAt === null ? null : new Date(dto.breakEndAt)) : existing.breakEndAt;
 
-    if (clockOutAt === null) {
-      // Correction reopened the shift (clockOutAt cleared) — §8.1's formula requires a
-      // clockOutAt to compute against; a still-open shift has no `paidMinutes` yet, same as a
-      // freshly created one. This branch is only reached when `dto.clockOutAt !== undefined`
-      // (see the `clockOutAt` derivation above), so `autoClosedAt` is always cleared here —
-      // §8.4's revision note (2026-09-09): the manager has directly addressed the field the
-      // safety-net job wrote, whether by reopening it or by supplying a real value, so the
-      // "still needs correction" signal is resolved either way.
-      return this.prisma.timeLog.update({
+    // Policy resolution is a read against a model this correction never writes to, so it's safe
+    // to resolve ahead of the transaction below (matching how `clockOut` resolves it before its
+    // own transaction) — only needed when we'll actually recompute (clockOutAt !== null).
+    const policy = clockOutAt !== null ? await this.policyResolver.resolve(existing.restaurantId, existing.companyId) : null;
+
+    // TDD §8.3 (2026-09-24 revision note): the `Break` replacement and the recomputation/update
+    // it feeds must commit or fail together — a crash between "deleted the old breaks" and
+    // "wrote the recomputed paidMinutes" can never leave the row's breaks and its computed
+    // minutes out of sync.
+    return this.prisma.$transaction(async (tx) => {
+      if (dto.breaks !== undefined) {
+        await tx.break.deleteMany({ where: { timeLogId } });
+        if (dto.breaks.length > 0) {
+          await tx.break.createMany({
+            data: dto.breaks.map((b) => ({
+              timeLogId,
+              breakStartAt: new Date(b.breakStartAt),
+              breakEndAt: b.breakEndAt !== undefined ? new Date(b.breakEndAt) : null,
+            })),
+          });
+        }
+      }
+
+      const breaksForComputation = dto.breaks !== undefined ? await tx.break.findMany({ where: { timeLogId } }) : existing.breaks;
+
+      if (clockOutAt === null) {
+        // Correction reopened the shift (clockOutAt cleared) — §8.1's formula requires a
+        // clockOutAt to compute against; a still-open shift has no `paidMinutes` yet, same as a
+        // freshly created one. This branch is only reached when `dto.clockOutAt !== undefined`
+        // (see the `clockOutAt` derivation above), so `autoClosedAt` is always cleared here —
+        // §8.4's revision note (2026-09-09): the manager has directly addressed the field the
+        // safety-net job wrote, whether by reopening it or by supplying a real value, so the
+        // "still needs correction" signal is resolved either way.
+        return tx.timeLog.update({
+          where: { id: timeLogId },
+          data: {
+            clockInAt,
+            clockOutAt: null,
+            breakMinutes: null,
+            paidMinutes: null,
+            adjustmentPolicySnapshot: Prisma.DbNull,
+            autoClosedAt: null,
+          },
+          include: { breaks: true },
+        });
+      }
+
+      const { breakMinutes, paidMinutes } = computePaidMinutes({ clockInAt, clockOutAt, breaks: breaksForComputation, policy });
+
+      return tx.timeLog.update({
         where: { id: timeLogId },
         data: {
           clockInAt,
-          clockOutAt: null,
-          breakStartAt,
-          breakEndAt,
-          breakMinutes: null,
-          paidMinutes: null,
-          adjustmentPolicySnapshot: Prisma.DbNull,
-          autoClosedAt: null,
+          clockOutAt,
+          breakMinutes,
+          paidMinutes,
+          adjustmentPolicySnapshot: policy ? (policy as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+          // §8.4's revision note (2026-09-09): only clear the live "still needs correction" flag
+          // when this correction actually touched `clockOutAt` — `undefined` (not omitting the
+          // key) is safe here since Prisma's update `data` ignores `undefined` fields. A
+          // breaks-only correction (§8.3's 2026-09-24 revision note) must NOT clear it.
+          autoClosedAt: dto.clockOutAt !== undefined ? null : undefined,
         },
+        include: { breaks: true },
       });
-    }
-
-    const policy = await this.policyResolver.resolve(existing.restaurantId, existing.companyId);
-    const { breakMinutes, paidMinutes } = computePaidMinutes({ clockInAt, clockOutAt, breakStartAt, breakEndAt, policy });
-
-    return this.prisma.timeLog.update({
-      where: { id: timeLogId },
-      data: {
-        clockInAt,
-        clockOutAt,
-        breakStartAt,
-        breakEndAt,
-        breakMinutes,
-        paidMinutes,
-        adjustmentPolicySnapshot: policy ? (policy as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
-        // §8.4's revision note (2026-09-09): only clear the live "still needs correction" flag
-        // when this correction actually touched `clockOutAt` — a correction that only supplied
-        // breakStartAt/breakEndAt leaves the synthetic 16h clock-out the safety-net job wrote
-        // standing, uncorrected, so `autoClosedAt` must not be touched in that case. `undefined`
-        // (not omitting the key) is safe here since Prisma's update `data` ignores `undefined`
-        // fields.
-        autoClosedAt: dto.clockOutAt !== undefined ? null : undefined,
-      },
     });
   }
 
