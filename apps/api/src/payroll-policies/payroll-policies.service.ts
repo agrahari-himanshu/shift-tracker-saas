@@ -83,6 +83,10 @@ export class PayrollPoliciesService {
       gracePeriodMinutes: dto.gracePeriodMinutes,
       autoDeductBreakMinutes: dto.autoDeductBreakMinutes,
       autoDeductBreakThresholdMinutes: dto.autoDeductBreakThresholdMinutes ?? null,
+      // Nullable `Json?` field — Prisma requires the explicit `Prisma.DbNull` sentinel to write
+      // a real SQL NULL (a bare `null` here is ambiguous/rejected at runtime), same pattern as
+      // `TimeLog.adjustmentPolicySnapshot` in `timelogs.service.ts`.
+      jurisdictionRule: dto.jurisdictionRule ? (dto.jurisdictionRule as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
     };
 
     if (existing) {

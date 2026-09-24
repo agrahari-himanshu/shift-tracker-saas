@@ -1,6 +1,7 @@
-import { Exclude, Expose } from 'class-transformer';
+import { Exclude, Expose, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from '../common/base.dto';
+import { JurisdictionRuleDto } from './upsert-payroll-policy-request.dto';
 
 /**
  * TDD §8.2/§3 — a resolved/stored `PayrollAdjustmentPolicy` row. `scope` and exactly one of
@@ -45,6 +46,11 @@ export class PayrollPolicyResponseDto extends BaseDto {
   @Expose()
   @ApiProperty({ nullable: true })
   autoDeductBreakThresholdMinutes!: number | null;
+
+  @Expose()
+  @Type(() => JurisdictionRuleDto)
+  @ApiProperty({ nullable: true, type: JurisdictionRuleDto })
+  jurisdictionRule!: JurisdictionRuleDto | null;
 
   @Expose()
   @ApiProperty()

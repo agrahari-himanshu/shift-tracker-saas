@@ -31,8 +31,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(125),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: null,
       });
       expect(result).toEqual({ breakMinutes: 0, paidMinutes: 125 });
@@ -42,8 +41,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(180),
-        breakStartAt: clockOutAfterMinutes(60),
-        breakEndAt: clockOutAfterMinutes(90),
+        breaks: [{ breakStartAt: clockOutAfterMinutes(60), breakEndAt: clockOutAfterMinutes(90) }],
         policy: null,
       });
       expect(result).toEqual({ breakMinutes: 30, paidMinutes: 150 });
@@ -55,8 +53,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(46), // 15-min increment: remainder 1 -> ceil 60
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'UP', gracePeriodMinutes: 14 }),
       });
       expect(result.paidMinutes).toBe(60);
@@ -66,8 +63,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(60),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'UP' }),
       });
       expect(result.paidMinutes).toBe(60);
@@ -79,8 +75,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(74), // 15-min increment: remainder 14 -> floor 60
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'DOWN', gracePeriodMinutes: 14 }),
       });
       expect(result.paidMinutes).toBe(60);
@@ -94,8 +89,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(58),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 5 }),
       });
       expect(result.paidMinutes).toBe(60);
@@ -106,8 +100,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(58),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 0 }),
       });
       expect(result.paidMinutes).toBe(60);
@@ -118,8 +111,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(46),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 0 }),
       });
       expect(result.paidMinutes).toBe(45);
@@ -132,8 +124,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(46),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 5 }),
       });
       expect(result.paidMinutes).toBe(45);
@@ -143,8 +134,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(90),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 5 }),
       });
       expect(result.paidMinutes).toBe(90);
@@ -162,8 +152,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
         const result = computePaidMinutes({
           clockInAt: baseClockIn,
           clockOutAt: clockOutAfterMinutes(7), // 15-min increment: floor=0, ceil=15, remainder=7
-          breakStartAt: null,
-          breakEndAt: null,
+          breaks: [],
           policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 7 }),
         });
         expect(result.paidMinutes).toBe(0);
@@ -173,8 +162,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
         const result = computePaidMinutes({
           clockInAt: baseClockIn,
           clockOutAt: clockOutAfterMinutes(8), // 15-min increment: floor=0, ceil=15, remainder=8
-          breakStartAt: null,
-          breakEndAt: null,
+          breaks: [],
           policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 7 }),
         });
         expect(result.paidMinutes).toBe(15);
@@ -185,8 +173,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
           const result = computePaidMinutes({
             clockInAt: baseClockIn,
             clockOutAt: clockOutAfterMinutes(remainder),
-            breakStartAt: null,
-            breakEndAt: null,
+            breaks: [],
             policy: policy({ roundingIncrementMinutes: 15, roundingDirection: 'NEAREST', gracePeriodMinutes: 7 }),
           });
           const expected = remainder <= 7 ? 0 : 15;
@@ -201,8 +188,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(480), // 8h shift
-        breakStartAt: clockOutAfterMinutes(200),
-        breakEndAt: clockOutAfterMinutes(230), // 30-min explicit break
+        breaks: [{ breakStartAt: clockOutAfterMinutes(200), breakEndAt: clockOutAfterMinutes(230) }], // 30-min explicit break
         policy: policy({ autoDeductBreakMinutes: 0, autoDeductBreakThresholdMinutes: null }),
       });
       expect(result).toEqual({ breakMinutes: 30, paidMinutes: 450 });
@@ -212,8 +198,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(480), // 8h shift, exceeds a 300-min threshold
-        breakStartAt: clockOutAfterMinutes(200),
-        breakEndAt: clockOutAfterMinutes(230), // 30-min explicit break taken
+        breaks: [{ breakStartAt: clockOutAfterMinutes(200), breakEndAt: clockOutAfterMinutes(230) }], // 30-min explicit break taken
         policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
       });
       // Must be 30 (the real break), NOT 30+60=90 and NOT the auto-deduct 60 replacing it.
@@ -225,24 +210,98 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(480),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
       });
       expect(result).toEqual({ breakMinutes: 60, paidMinutes: 420 });
     });
 
-    it('does NOT auto-deduct when only one side of a break pair is set (treated as no explicit break)', () => {
+    it('does NOT auto-deduct when the only break is still open (breakEndAt: null, treated as no explicit break)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(480),
-        breakStartAt: clockOutAfterMinutes(200),
-        breakEndAt: null, // never punched back in
+        breaks: [{ breakStartAt: clockOutAfterMinutes(200), breakEndAt: null }], // never punched back in
         policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
       });
-      // breakStartAt without breakEndAt computes 0 explicit break minutes, which falls through
-      // to the auto-deduct fallback exactly as if no break had been started at all.
+      // An open break (breakEndAt: null) contributes 0 explicit break minutes, which falls
+      // through to the auto-deduct fallback exactly as if no break had been started at all.
       expect(result).toEqual({ breakMinutes: 60, paidMinutes: 420 });
+    });
+
+    describe('multiple breaks per shift (TDD §8.1 revision note, 2026-09-24)', () => {
+      it('0 breaks: breakMinutes is 0', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(480),
+          breaks: [],
+          policy: policy({ autoDeductBreakMinutes: 0, autoDeductBreakThresholdMinutes: null }),
+        });
+        expect(result).toEqual({ breakMinutes: 0, paidMinutes: 480 });
+      });
+
+      it('1 closed break: sums to that break alone', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(480),
+          breaks: [{ breakStartAt: clockOutAfterMinutes(100), breakEndAt: clockOutAfterMinutes(130) }],
+          policy: policy({ autoDeductBreakMinutes: 0, autoDeductBreakThresholdMinutes: null }),
+        });
+        expect(result).toEqual({ breakMinutes: 30, paidMinutes: 450 });
+      });
+
+      it('N closed breaks are summed correctly', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(480),
+          breaks: [
+            { breakStartAt: clockOutAfterMinutes(60), breakEndAt: clockOutAfterMinutes(75) }, // 15 min
+            { breakStartAt: clockOutAfterMinutes(200), breakEndAt: clockOutAfterMinutes(230) }, // 30 min
+            { breakStartAt: clockOutAfterMinutes(300), breakEndAt: clockOutAfterMinutes(310) }, // 10 min
+          ],
+          policy: policy({ autoDeductBreakMinutes: 0, autoDeductBreakThresholdMinutes: null }),
+        });
+        expect(result).toEqual({ breakMinutes: 55, paidMinutes: 425 });
+      });
+
+      it('an open break mixed with closed ones contributes 0 for the open one, sums the rest', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(480),
+          breaks: [
+            { breakStartAt: clockOutAfterMinutes(60), breakEndAt: clockOutAfterMinutes(75) }, // 15 min, closed
+            { breakStartAt: clockOutAfterMinutes(400), breakEndAt: null }, // open, contributes 0
+          ],
+          policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
+        });
+        // 15 (closed) + 0 (open) = 15, non-zero so auto-deduct fallback must NOT fire.
+        expect(result).toEqual({ breakMinutes: 15, paidMinutes: 465 });
+      });
+
+      it('auto-deduct fallback only fires when the SUMMED breakMinutes across all breaks is 0', () => {
+        const withOnlyOpenBreaks = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(480),
+          breaks: [
+            { breakStartAt: clockOutAfterMinutes(100), breakEndAt: null },
+            { breakStartAt: clockOutAfterMinutes(300), breakEndAt: null },
+          ],
+          policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
+        });
+        // Every break is open (0 summed break minutes) -> fallback fires.
+        expect(withOnlyOpenBreaks).toEqual({ breakMinutes: 60, paidMinutes: 420 });
+
+        const withOneClosedBreak = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(480),
+          breaks: [
+            { breakStartAt: clockOutAfterMinutes(100), breakEndAt: clockOutAfterMinutes(101) }, // 1 min closed
+            { breakStartAt: clockOutAfterMinutes(300), breakEndAt: null },
+          ],
+          policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
+        });
+        // A single non-zero summed break minute is enough to suppress the fallback entirely.
+        expect(withOneClosedBreak).toEqual({ breakMinutes: 1, paidMinutes: 479 });
+      });
     });
 
     describe('exact-threshold boundary: workedMinutes === threshold', () => {
@@ -250,8 +309,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
         const result = computePaidMinutes({
           clockInAt: baseClockIn,
           clockOutAt: clockOutAfterMinutes(300),
-          breakStartAt: null,
-          breakEndAt: null,
+          breaks: [],
           policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
         });
         expect(result).toEqual({ breakMinutes: 0, paidMinutes: 300 });
@@ -261,8 +319,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
         const result = computePaidMinutes({
           clockInAt: baseClockIn,
           clockOutAt: clockOutAfterMinutes(301),
-          breakStartAt: null,
-          breakEndAt: null,
+          breaks: [],
           policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 300 }),
         });
         expect(result).toEqual({ breakMinutes: 60, paidMinutes: 241 });
@@ -275,8 +332,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
         const result = computePaidMinutes({
           clockInAt: baseClockIn,
           clockOutAt: clockOutAfterMinutes(299),
-          breakStartAt: null,
-          breakEndAt: null,
+          breaks: [],
           policy: policy({
             roundingIncrementMinutes: 15,
             roundingDirection: 'UP',
@@ -292,11 +348,155 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(1000),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: null }),
       });
       expect(result).toEqual({ breakMinutes: 0, paidMinutes: 1000 });
+    });
+  });
+
+  describe('jurisdiction rules (TDD §8.1/§8.2 revision note, 2026-09-24) — step 5, additive only', () => {
+    it('policy.jurisdictionRule undefined: no dailyOvertimeMinutes/mealBreakViolation keys at all', () => {
+      const result = computePaidMinutes({
+        clockInAt: baseClockIn,
+        clockOutAt: clockOutAfterMinutes(480),
+        breaks: [],
+        policy: policy(),
+      });
+      expect(result).toEqual({ breakMinutes: 0, paidMinutes: 480 });
+      expect(result).not.toHaveProperty('dailyOvertimeMinutes');
+      expect(result).not.toHaveProperty('mealBreakViolation');
+    });
+
+    describe('(a) California-style >8hr/day daily overtime', () => {
+      it('classifies minutes beyond the 480-min (8hr) threshold as OT, without changing paidMinutes', () => {
+        // 9.5h shift (570 min), no break, no auto-deduct configured.
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(570),
+          breaks: [],
+          policy: policy({ jurisdictionRule: { dailyOvertimeThresholdMinutes: 480, mealBreak: null } }),
+        });
+        // paidMinutes is the SAME real total (regular + OT combined) — OT is a classification,
+        // never a silent alteration of the underlying paid time.
+        expect(result.paidMinutes).toBe(570);
+        expect(result.breakMinutes).toBe(0);
+        expect(result.dailyOvertimeMinutes).toBe(90); // 570 - 480
+        expect(result).not.toHaveProperty('mealBreakViolation'); // no mealBreak rule configured
+      });
+
+      it('does not flag OT when paidMinutes is at or below the threshold', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(480),
+          breaks: [],
+          policy: policy({ jurisdictionRule: { dailyOvertimeThresholdMinutes: 480, mealBreak: null } }),
+        });
+        expect(result.paidMinutes).toBe(480);
+        expect(result.dailyOvertimeMinutes).toBe(0);
+      });
+    });
+
+    describe('(b) missed/short meal break — visibility flag only, never alters paid time', () => {
+      it('flags a violation when the shift exceeds requiredAfterMinutes with no break at all', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(360), // 6h, past a 300-min (5h) meal-break trigger
+          breaks: [],
+          policy: policy({
+            jurisdictionRule: { dailyOvertimeThresholdMinutes: null, mealBreak: { requiredAfterMinutes: 300, minimumDurationMinutes: 30 } },
+          }),
+        });
+        expect(result.mealBreakViolation).toBe(true);
+        // Never a silent alteration of paidMinutes/breakMinutes — the real worked/paid time is
+        // untouched, the missed break is a signal surfaced to a manager, not an auto-deduct.
+        expect(result.breakMinutes).toBe(0);
+        expect(result.paidMinutes).toBe(360);
+        expect(result).not.toHaveProperty('dailyOvertimeMinutes'); // no daily-OT rule configured
+      });
+
+      it('flags a violation when a break was taken but is shorter than minimumDurationMinutes', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(360),
+          breaks: [{ breakStartAt: clockOutAfterMinutes(150), breakEndAt: clockOutAfterMinutes(160) }], // 10-min break
+          policy: policy({
+            jurisdictionRule: { dailyOvertimeThresholdMinutes: null, mealBreak: { requiredAfterMinutes: 300, minimumDurationMinutes: 30 } },
+          }),
+        });
+        expect(result.mealBreakViolation).toBe(true);
+        expect(result.breakMinutes).toBe(10); // real explicit break minutes, unchanged by the flag
+        expect(result.paidMinutes).toBe(350);
+      });
+
+      it('does not flag when a break meets minimumDurationMinutes', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(360),
+          breaks: [{ breakStartAt: clockOutAfterMinutes(150), breakEndAt: clockOutAfterMinutes(180) }], // 30-min break
+          policy: policy({
+            jurisdictionRule: { dailyOvertimeThresholdMinutes: null, mealBreak: { requiredAfterMinutes: 300, minimumDurationMinutes: 30 } },
+          }),
+        });
+        expect(result.mealBreakViolation).toBe(false);
+      });
+
+      it('does not flag when the shift never exceeds requiredAfterMinutes', () => {
+        const result = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt: clockOutAfterMinutes(200),
+          breaks: [],
+          policy: policy({
+            jurisdictionRule: { dailyOvertimeThresholdMinutes: null, mealBreak: { requiredAfterMinutes: 300, minimumDurationMinutes: 30 } },
+          }),
+        });
+        expect(result.mealBreakViolation).toBe(false);
+      });
+    });
+
+    describe('(c) interaction ordering: rounding -> auto-deduct -> jurisdiction rules, no double-counting', () => {
+      it('daily-OT and meal-break classification apply to the already-rounded, already-auto-deducted paidMinutes, and never change breakMinutes/paidMinutes relative to the no-jurisdiction-rule case', () => {
+        const basePolicyOverrides = {
+          roundingIncrementMinutes: 15,
+          roundingDirection: 'UP' as const,
+          autoDeductBreakMinutes: 30,
+          autoDeductBreakThresholdMinutes: 300,
+        };
+        const clockOutAt = clockOutAfterMinutes(571); // rounds UP to 585 (9h45m), no explicit break -> auto-deduct 30
+
+        const withoutJurisdictionRule = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt,
+          breaks: [],
+          policy: policy(basePolicyOverrides),
+        });
+        const withJurisdictionRule = computePaidMinutes({
+          clockInAt: baseClockIn,
+          clockOutAt,
+          breaks: [],
+          policy: policy({
+            ...basePolicyOverrides,
+            jurisdictionRule: {
+              dailyOvertimeThresholdMinutes: 480,
+              mealBreak: { requiredAfterMinutes: 300, minimumDurationMinutes: 30 },
+            },
+          }),
+        });
+
+        // Rounding + auto-deduct alone: adjusted=585, breakMinutes=30 (fallback fired), paidMinutes=555.
+        expect(withoutJurisdictionRule).toEqual({ breakMinutes: 30, paidMinutes: 555 });
+
+        // Adding jurisdiction rules must NOT change breakMinutes/paidMinutes at all (no double
+        // deduction, no silent alteration) — it only adds the two classification keys on top,
+        // computed from that same final paidMinutes=555.
+        expect(withJurisdictionRule.breakMinutes).toBe(withoutJurisdictionRule.breakMinutes);
+        expect(withJurisdictionRule.paidMinutes).toBe(withoutJurisdictionRule.paidMinutes);
+        expect(withJurisdictionRule.dailyOvertimeMinutes).toBe(75); // 555 - 480
+        // auto-deducted 30-min break (the real, already-counted break) is < the 30-min meal-break
+        // minimum required, so the auto-deduct fallback minute count does NOT satisfy the meal-break
+        // rule as a real employee-taken break would — flag fires, still without touching paid time.
+        expect(withJurisdictionRule.mealBreakViolation).toBe(true);
+      });
     });
   });
 
@@ -305,8 +505,7 @@ describe('computePaidMinutes (TDD §8.1)', () => {
       const result = computePaidMinutes({
         clockInAt: baseClockIn,
         clockOutAt: clockOutAfterMinutes(10),
-        breakStartAt: null,
-        breakEndAt: null,
+        breaks: [],
         policy: policy({ autoDeductBreakMinutes: 60, autoDeductBreakThresholdMinutes: 5 }),
       });
       expect(result).toEqual({ breakMinutes: 60, paidMinutes: 0 });

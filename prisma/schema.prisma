@@ -485,6 +485,12 @@ model PayrollAdjustmentPolicy {
   gracePeriodMinutes              Int               @default(0)
   autoDeductBreakMinutes          Int               @default(0)
   autoDeductBreakThresholdMinutes Int? // null = auto-deduct never triggers
+  // TDD §8.1/§8.2 revision note (2026-09-24): jurisdiction-specific overtime/meal-break rules,
+  // now in scope (FDD §3/§6). Additive step, layered after rounding/grace/auto-deduct — never
+  // replaces them. Shape: { dailyOvertimeThresholdMinutes: number | null, mealBreak: {
+  // requiredAfterMinutes: number, minimumDurationMinutes: number } | null }. null = no
+  // jurisdiction rule configured (existing flat weekly-cap/rounding behavior, unchanged).
+  jurisdictionRule                Json?
   createdAt                       DateTime          @default(now())
   updatedAt                       DateTime          @updatedAt
   // Note: partial unique indexes on (companyId) WHERE scope='COMPANY' and
