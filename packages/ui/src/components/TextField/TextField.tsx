@@ -10,6 +10,7 @@ export interface TextFieldProps {
   name?: string;
   disabled?: boolean;
   autoComplete?: string;
+  placeholder?: string;
 }
 
 /**
@@ -27,6 +28,7 @@ export const TextField = memo(function TextField({
   name,
   disabled = false,
   autoComplete,
+  placeholder,
 }: TextFieldProps) {
   return (
     <StyledTextField
@@ -36,6 +38,7 @@ export const TextField = memo(function TextField({
       value={value}
       disabled={disabled}
       autoComplete={autoComplete}
+      placeholder={placeholder}
       onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value)}
       error={Boolean(error)}
       helperText={error}

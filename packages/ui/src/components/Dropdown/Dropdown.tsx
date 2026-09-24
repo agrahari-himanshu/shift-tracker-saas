@@ -41,14 +41,17 @@ export const Dropdown = memo(function Dropdown({
   };
 
   return (
-    <StyledFormControl error={Boolean(error)} disabled={disabled}>
-      <InputLabel id={labelId}>{label}</InputLabel>
+    <StyledFormControl error={Boolean(error)} disabled={disabled} size="small">
+      <InputLabel id={labelId} size="small">
+        {label}
+      </InputLabel>
       <Select
         labelId={labelId}
         label={label}
         name={name}
         multiple={multiple}
         value={value}
+        size="small"
         onChange={handleChange}
         renderValue={(selected) => {
           const selectedValues = Array.isArray(selected) ? selected : [selected];

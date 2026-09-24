@@ -51,7 +51,15 @@ export { StatusBadge } from './components/StatusBadge';
 export type { StatusBadgeProps } from './components/StatusBadge';
 
 export { DataTable } from './components/DataTable';
-export type { DataTableColumn, DataTableProps } from './components/DataTable';
+export { DataTableFilterBar } from './components/DataTable';
+export type {
+  DataTableColumn,
+  DataTableFilterBarProps,
+  DataTableFilterDef,
+  DataTableFilterValues,
+  DataTableLoadMode,
+  DataTableProps,
+} from './components/DataTable';
 
 export { Divider } from './components/Divider';
 export type { DividerProps } from './components/Divider';
@@ -108,6 +116,12 @@ export type {
   SortState,
   UseSortableColumnsReturn,
 } from './hooks/useSortableColumns';
+
+export { useTableFilters } from './hooks/useTableFilters';
+export type { UseTableFiltersReturn } from './hooks/useTableFilters';
+
+export { useInfiniteList } from './hooks/useInfiniteList';
+export type { UseInfiniteListReturn } from './hooks/useInfiniteList';
 
 export { useFormValidationState } from './hooks/useFormValidationState';
 
