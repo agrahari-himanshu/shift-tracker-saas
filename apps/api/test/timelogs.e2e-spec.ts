@@ -227,16 +227,18 @@ describe('timelogs (e2e)', () => {
       });
 
       await request(app.getHttpServer()).post(`/staff/${staffId}/break-start`).set('Authorization', `Bearer ${deviceToken}`).send({ pin: '1234' }).expect(201);
+      // Multiple-breaks-per-shift (TDD §8.1 revision note, 2026-09-24): breakStartAt/breakEndAt
+      // moved from flat TimeLog columns onto a child `Break` row — backdate via that relation now.
       await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
-        await prisma.timeLog.updateMany({
-          where: { staffId, clockOutAt: null },
+        await prisma.break.updateMany({
+          where: { timeLog: { staffId, clockOutAt: null } },
           data: { breakStartAt: new Date(Date.now() - 230 * 60_000) },
         });
       });
       await request(app.getHttpServer()).post(`/staff/${staffId}/break-end`).set('Authorization', `Bearer ${deviceToken}`).send({ pin: '1234' }).expect(201);
       await tenantContextStorage.run({ companyId: owner.companyId }, async () => {
-        await prisma.timeLog.updateMany({
-          where: { staffId, clockOutAt: null },
+        await prisma.break.updateMany({
+          where: { timeLog: { staffId, clockOutAt: null } },
           data: { breakEndAt: new Date(Date.now() - 200 * 60_000) },
         });
       });
@@ -406,7 +408,7 @@ describe('timelogs (e2e)', () => {
       const res = await request(app.getHttpServer())
         .patch(`/timelogs/${timeLog.id}/correct`)
         .set('Authorization', `Bearer ${owner.accessToken}`)
-        .send({ breakStartAt, breakEndAt, reason: 'Adding the break the staff member actually took.' })
+        .send({ breaks: [{ breakStartAt, breakEndAt }], reason: 'Adding the break the staff member actually took.' })
         .expect(200);
 
       expect(res.body.autoClosedAt).not.toBeNull();
