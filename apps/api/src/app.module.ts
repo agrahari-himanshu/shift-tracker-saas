@@ -27,6 +27,8 @@ import { FeatureFlagsModule } from './feature-flags/feature-flags.module';
 import { PayrollPoliciesModule } from './payroll-policies/payroll-policies.module';
 import { ReportingModule } from './reporting/reporting.module';
 import { BillingModule } from './billing/billing.module';
+import { ObservabilityModule } from './observability/observability.module';
+import { DataLifecycleModule } from './data-lifecycle/data-lifecycle.module';
 
 @Module({
   imports: [
@@ -55,6 +57,8 @@ import { BillingModule } from './billing/billing.module';
     PayrollPoliciesModule,
     ReportingModule,
     BillingModule,
+    ObservabilityModule,
+    DataLifecycleModule,
   ],
   controllers: [HealthController],
   providers: [
