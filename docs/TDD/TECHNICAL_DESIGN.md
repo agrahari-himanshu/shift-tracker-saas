@@ -85,6 +85,12 @@ enum RoundingDirection {
   DOWN
 }
 
+// *Revision note (2026-09-24): added for payroll period locking, now in scope (FDD §3, §8.3/§8.4 below).
+enum PayrollPeriodStatus {
+  OPEN
+  LOCKED
+}
+
 model User {
   id                String    @id @default(uuid())
   email             String    @unique
@@ -243,11 +249,11 @@ model TimeLog {
   staff                    Staff      @relation(fields: [staffId], references: [id])
   clockInAt                DateTime
   clockOutAt               DateTime?
-  breakStartAt             DateTime?
-  breakEndAt               DateTime?
-  breakMinutes             Int?       // computed at clock-out, §8
+  breaks                   Break[]    // §8; replaces the single breakStartAt/breakEndAt pair, see revision note below
+  breakMinutes             Int?       // computed at clock-out, §8 — now summed across all Break rows
   paidMinutes              Int?       // computed at clock-out, §8
   adjustmentPolicySnapshot Json?      // full PayrollAdjustmentPolicy fields as applied, §8
+  payrollPeriodId          String?    // §8.3 — set once a PayrollPeriod covering clockInAt exists; gates correction
   deviceId                 String?
   device                   Device?    @relation(fields: [deviceId], references: [id])
   abandonedAlertSentAt     DateTime?  // set once the §8.4 alert fires, so it never re-fires for the same TimeLog
@@ -259,6 +265,46 @@ model TimeLog {
   @@index([companyId])
   @@index([restaurantId, clockInAt])
   @@index([staffId, clockInAt])
+}
+
+// *Revision note (2026-09-24): "Multiple breaks per shift," previously out of scope (FDD §3), is now
+// in scope by product decision. New child entity, replacing TimeLog.breakStartAt/breakEndAt:
+model Break {
+  id           String   @id @default(uuid())
+  timeLogId    String
+  timeLog      TimeLog  @relation(fields: [timeLogId], references: [id])
+  breakStartAt DateTime
+  breakEndAt   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([timeLogId])
+}
+// Migration note: a backfill migration copies each existing TimeLog's non-null breakStartAt/breakEndAt
+// pair into a single Break row, then drops the two columns from TimeLog. §8.1's computePaidMinutes
+// sums breakMinutes across all of a TimeLog's Break rows instead of deriving it from one pair — the
+// "explicit break minutes always count first, auto-deduct is a no-explicit-break fallback" rule (§8.1)
+// is otherwise unchanged.
+
+// *Revision note (2026-09-24): "Payroll period locking," previously out of scope (FDD §3), is now in
+// scope by product decision. New entity gating §8.3's correction endpoint:
+model PayrollPeriod {
+  id           String            @id @default(uuid())
+  restaurantId String
+  companyId    String
+  restaurant   Restaurant        @relation(fields: [restaurantId], references: [id])
+  periodStart  DateTime
+  periodEnd    DateTime
+  status       PayrollPeriodStatus @default(OPEN) // OPEN | LOCKED
+  lockedAt     DateTime?
+  lockedByUserId String?
+  reopenedAt   DateTime?
+  reopenedByUserId String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([companyId])
+  @@unique([restaurantId, periodStart, periodEnd])
 }
 
 model Device {
@@ -495,6 +541,10 @@ REST, one controller per FDD §8.1 module. `@Roles(...)` values reference FDD §
 | auth | `POST /auth/refresh` | refresh cookie | Rotates refresh token; old token hash marked revoked |
 | auth | `POST /auth/verify-email` | none | Consumes emailed token, sets `emailVerifiedAt` |
 | auth | `POST /auth/forgot-password` / `POST /auth/reset-password` | none | Standard flow |
+| auth | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify`, `POST /auth/mfa/disable`, `POST /auth/mfa/challenge` | authenticated (enroll/verify/disable); `mfaChallengeToken` (challenge) | *Revision note (2026-09-24): MFA, now in scope — §6.8 |
+| timelogs | `POST /payroll-periods/:id/lock`, `POST /payroll-periods/:id/reopen` | `OWNER` | *Revision note (2026-09-24): payroll period locking, now in scope — §8.3 |
+| users / staff | `POST /me/data-export`, `POST /staff/:id/data-export` | authenticated self / `OWNER, MANAGER` (own restaurant) | *Revision note (2026-09-24): GDPR/CCPA data lifecycle, now in scope — see FDD §8.2. Returns a downloadable export bundle of the subject's own records |
+| users / staff | `POST /me/erase`, `POST /staff/:id/erase` | authenticated self (with re-auth) / `OWNER` | *Revision note (2026-09-24): right-to-erasure, now in scope — see FDD §8.2. Distinct from `isDeleted`: irreversibly scrubs PII, retains non-PII payroll aggregates |
 | staff | `POST /staff/:id/clock-in`, `POST /staff/:id/clock-out`, `POST /staff/:id/break-start`, `POST /staff/:id/break-end` | Device token (kiosk) | Writes `TimeLog`; clock-out triggers §8.1 computation and §8.5's weekly-cap alert check; `clock-in` returns 409 (`AlreadyClockedInException`) if the staff member already has an open `TimeLog` (resolves double-clock-in gap flagged in review, §3's partial unique index) |
 | staff | `GET /staff/:id/current-status` | Device token (kiosk) | New (product-owner, 2026-09-08, resolves 409-resync gap flagged in review — see §9's revision note). Read-only lookup of `staffId`'s real current punch state, derived from the same data the punch endpoints already write: `CLOCKED_OUT` (no open `TimeLog`), `CLOCKED_IN` (open `TimeLog`, no open break segment), or `ON_BREAK` (open `TimeLog`, open break segment). Same device/tenant scoping as the four punch endpoints above — no new guard concept. Exists to resync verified truth after a 409 race, not for polling; the kiosk calls it only in response to a punch call's 409, never on an interval. |
 | devices | `POST /devices/enrollment-codes` | `OWNER, MANAGER` | Generates 10-min single-use code (FDD §7.3 step 1) |
@@ -515,6 +565,7 @@ REST, one controller per FDD §8.1 module. `@Roles(...)` values reference FDD §
 | restaurants | `DELETE /restaurants/:id/managers/:userId` | `OWNER`, `MANAGER` (own restaurant only) | Revokes a `RestaurantManager` row; resolves offboarding gap flagged in review, §6.5 |
 | platform-admin | `GET /platform/companies`, `POST /platform/companies/:id/suspend`, `POST /platform/companies/:id/reinstate` | `PLATFORM_ADMIN` | Cross-company; only module allowed to bypass tenant scoping (§4.1); `suspend`/`reinstate` toggle `Company.status` (§3, §4.1) — resolves the missing-reinstate/missing-field gap flagged in review, and matches the suspend/reinstate action `web-platform`'s `CompanyRow` already expected (`TDD/FRONTEND_TECHNICAL_DESIGN.md` §3.4) |
 | audit-log | `GET /platform/audit-log` | `PLATFORM_ADMIN` | Paginated, filterable by `companyId`/`entityType`; cross-company view, distinct from the company-scoped one above |
+| observability | `POST /client-errors` | none (unauthenticated by design — a frontend error can happen pre-login) | First-party logging-proxy for frontend errors (resolves `FRONTEND_TECHNICAL_DESIGN.md` §10's "Sentry vs. logging-proxy" open item, 2026-09-24); logs into the structured-log pipeline via `packages/logging` (§14), never writes to the DB; rate-limited (§12) |
 
 All request/response DTOs live in `packages/types` and are re-exported through the OpenAPI-generated `packages/api-client` (FDD §9.1) — a controller method's parameter/return types must be the `packages/types` DTOs directly, not ad hoc inline types, so the generated client stays accurate. Request DTOs are `class-validator`-decorated; response DTOs are `class-transformer`-decorated; both carry `@nestjs/swagger`'s `@ApiProperty()` alongside — see §13 for the enforcement mechanism, which is what makes "the generated client stays accurate" true at runtime, not just at review time.
 
@@ -578,6 +629,22 @@ FDD §8.1 lists `notifications` as its own module but nothing elaborated it — 
 - `class-transformer`'s default-deny (§13.2) still governs *field-level* exposure within `UserResponseDto`/`CompanyMembershipResponseDto` (e.g. `passwordHash` stays excluded) — default-deny was never a reason to exclude the `user`/`memberships` *fields themselves* from `AuthTokensResponseDto`; that's a separate, unresolved question this section now settles.
 
 **Action:** `apps/api/test/auth.e2e-spec.ts`'s "creates User + Company + CompanyMembership(OWNER) and never returns passwordHash" test needs its `res.body.user` assertion corrected to assert the *shape* of `user` (present, `passwordHash` absent) rather than asserting `user` is `undefined`. No backend or frontend code change follows from this decision — both already conform.
+
+### 6.8 MFA for Owner/Manager/Platform Admin accounts (implements FDD §7.1)
+
+*Revision note (2026-09-24): MFA, previously listed in FDD §3 as an explicit v2 deferral, is now in scope by product decision.*
+
+New `UserMfa` model: `(userId, secretEncrypted, enabledAt (nullable — null until enrollment is confirmed), recoveryCodesHashed: string[], createdAt, updatedAt)`. TOTP (RFC 6238), not SMS — no new vendor dependency, works offline, standard authenticator-app UX.
+
+**Enroll:** `POST /auth/mfa/enroll` (authenticated) generates a secret, returns a QR-code payload; the secret is stored encrypted but `enabledAt` stays null until confirmed. `POST /auth/mfa/verify` takes the first TOTP code, sets `enabledAt`, and returns a one-time batch of recovery codes (bcrypt-hashed at rest, same cost factor as passwords, §6) — shown to the user exactly once, same pattern as the invite-flow token (§6.4), since it's a secret that can't be re-displayed later.
+
+**Disable:** `POST /auth/mfa/disable` requires re-authentication (current password **and** a valid TOTP or recovery code) — a bare toggle would let a hijacked, already-authenticated session strip its own second factor. This is the symmetric revoke path FDD §7.4's access-symmetry principle requires: enroll and disable are equally direct actions, neither harder to reach than the other for the legitimate account holder.
+
+**Login:** once `enabledAt` is set, `POST /auth/login` returns a short-lived `mfaChallengeToken` instead of access/refresh tokens; `POST /auth/mfa/challenge` (body: `mfaChallengeToken` + TOTP code or recovery code) completes login. A consumed recovery code is single-use (marked consumed, same shape as `Invite.consumedAt`/`DeviceEnrollmentCode.consumedAt`).
+
+**Audit:** enroll, verify, disable, and recovery-code consumption all write `AuditLog` rows (`entityType: 'UserMfa'`, added to §13.3's audited-model list) — MFA state changes on an account are exactly the kind of security-relevant change this project's audit discipline already covers for `CompanyMembership`/`RestaurantManager` grants (§6.4/§6.5).
+
+No change to `PLATFORM_ADMIN`/`OWNER`/`MANAGER` role semantics (§7.4) — MFA is a session-establishment concern layered under FDD §7.1, orthogonal to RBAC.
 
 ## 7. Feature Flags & Plan-Gated Limits (implements FDD §5; extends BILLING_FDD §8)
 
@@ -688,8 +755,9 @@ Runs once, at clock-out, inside `TimeLogService.clockOut()`. Order of operations
 interface AdjustmentInputs {
   clockInAt: Date;
   clockOutAt: Date;
-  breakStartAt: Date | null;
-  breakEndAt: Date | null;
+  breaks: { breakStartAt: Date; breakEndAt: Date | null }[]; // *Revision note (2026-09-24): replaces
+  // the single breakStartAt/breakEndAt pair now that "multiple breaks per shift" is in scope (FDD §3) —
+  // see the child Break entity in §3's schema.
   policy: PayrollAdjustmentPolicy; // resolved via lookup order, §8.1 below
 }
 
@@ -719,10 +787,16 @@ export function computePaidMinutes(input: AdjustmentInputs): { breakMinutes: num
     );
   }
 
-  // 2. Explicit break minutes (staff pressed break-start/break-end) always count first.
+  // 2. Explicit break minutes always count first. *Revision note (2026-09-24): "Multiple breaks per
+  //    shift," previously out of scope (FDD §3), is now in scope by product decision — input.breaks
+  //    replaces the single breakStartAt/breakEndAt pair; this sums every closed Break row instead of
+  //    deriving from one pair. The "explicit break always counts first, auto-deduct is a
+  //    no-explicit-break fallback" rule below is otherwise unchanged.
   let breakMinutes = 0;
-  if (input.breakStartAt && input.breakEndAt) {
-    breakMinutes = Math.floor((input.breakEndAt.getTime() - input.breakStartAt.getTime()) / 60_000);
+  for (const b of input.breaks) {
+    if (b.breakStartAt && b.breakEndAt) {
+      breakMinutes += Math.floor((b.breakEndAt.getTime() - b.breakStartAt.getTime()) / 60_000);
+    }
   }
 
   // 3. Auto-deduct: only fires if no explicit break was taken AND the shift exceeds the threshold —
@@ -736,7 +810,20 @@ export function computePaidMinutes(input: AdjustmentInputs): { breakMinutes: num
     breakMinutes = input.policy.autoDeductBreakMinutes;
   }
 
-  const paidMinutes = Math.max(0, adjustedMinutes - breakMinutes);
+  let paidMinutes = Math.max(0, adjustedMinutes - breakMinutes);
+
+  // 4. *Revision note (2026-09-24): jurisdiction-specific overtime/meal-break rules, previously out
+  //    of scope (FDD §3, §6), are now in scope by product decision, layered as an ordered step after
+  //    rounding/grace/auto-deduct above — never replacing them. If input.policy.jurisdictionRule is
+  //    set, applyJurisdictionRule evaluates the daily-OT threshold and meal-break timing requirement
+  //    against paidMinutes and input.breaks, and may adjust paidMinutes (e.g. daily-OT recompute) or
+  //    flag a meal-break-timing violation for manager visibility (never a silent alteration — same
+  //    §1/§6 "one real value, never hidden" discipline as every other step here). Absent a
+  //    jurisdictionRule, this step is a no-op and behavior is identical to pre-revision.
+  if (input.policy.jurisdictionRule) {
+    paidMinutes = applyJurisdictionRule(paidMinutes, input.breaks, input.policy.jurisdictionRule);
+  }
+
   return { breakMinutes, paidMinutes };
 }
 
@@ -769,11 +856,17 @@ async function resolvePolicy(restaurantId: string, companyId: string, prisma: Pr
 
 The resolved policy (all fields, plus which scope/id produced it) is what gets stored verbatim in `TimeLog.adjustmentPolicySnapshot` — not a reference to the policy row, since the policy row is mutable and the snapshot must survive later edits (FDD §6's traceability requirement).
 
+*Revision note (2026-09-24): jurisdiction-specific overtime/meal-break rules, previously out of scope (FDD §3, §6), are now in scope by product decision. `PayrollAdjustmentPolicy` gains an optional `jurisdictionRule: Json?` field (daily-OT threshold in minutes, meal-break-timing requirement) — `resolvePolicy` above is otherwise unchanged; the field simply travels along with whichever policy (restaurant or company scope) resolves, and `computePaidMinutes` (§8.1) applies it as the final step when present. This depends on "multiple breaks per shift" (also now in scope) having landed first, since meal-break timing evaluation needs real per-break windows, not a single pair.*
+
 ### 8.3 Manual correction (resolves review finding #4)
 
-The legacy app's `TimeLogsEditor` — a manager fixing a missed clock-out or a wrong break punch — had no successor anywhere in this design until flagged in review. `clockInAt`/`clockOutAt`/`breakStartAt`/`breakEndAt` as originally recorded are **never overwritten silently**: `PATCH /timelogs/:id/correct` (role `OWNER`, or `MANAGER` for their own restaurant) takes corrected values plus a required `reason: string`, re-runs §8.1's `computePaidMinutes` against the corrected times, and writes the new `breakMinutes`/`paidMinutes`/`adjustmentPolicySnapshot` — but the pre-correction values are captured in the `AuditLog` row's `metadata` (`{ before: {...}, after: {...}, reason }`), not discarded. `TimeLog` is added to §13's audited-model list specifically for this. `GET /timelogs/:id/history` (any role that can already read the `TimeLog` itself) returns its `AuditLog` entries filtered by `entityType='TimeLog', entityId`, so a correction is visible to the same audience that can see the value it changed — the same "visible, not hidden" principle FDD §6 established for payroll policy, applied to corrections.
+The legacy app's `TimeLogsEditor` — a manager fixing a missed clock-out or a wrong break punch — had no successor anywhere in this design until flagged in review. `clockInAt`/`clockOutAt`/breaks as originally recorded are **never overwritten silently**: `PATCH /timelogs/:id/correct` (role `OWNER`, or `MANAGER` for their own restaurant) takes corrected values plus a required `reason: string`, re-runs §8.1's `computePaidMinutes` against the corrected times, and writes the new `breakMinutes`/`paidMinutes`/`adjustmentPolicySnapshot` — but the pre-correction values are captured in the `AuditLog` row's `metadata` (`{ before: {...}, after: {...}, reason }`), not discarded. `TimeLog` is added to §13's audited-model list specifically for this. `GET /timelogs/:id/history` (any role that can already read the `TimeLog` itself) returns its `AuditLog` entries filtered by `entityType='TimeLog', entityId`, so a correction is visible to the same audience that can see the value it changed — the same "visible, not hidden" principle FDD §6 established for payroll policy, applied to corrections.
 
 `correct()` must also clear `autoClosedAt` whenever the correction supplies `clockOutAt` (`dto.clockOutAt !== undefined`) — see §8.4's revision note for why this is a live-flag field, not a permanent historical marker, and why the trigger is specifically "did this correction touch `clockOutAt`," not "was any field corrected."
+
+*Revision note (2026-09-24): payroll period locking, previously out of scope (FDD §3), is now in scope by product decision. `PATCH /timelogs/:id/correct` now first resolves whether a `PayrollPeriod` (new entity, §3's schema) covering the `TimeLog`'s `clockInAt` exists and is `LOCKED` for that restaurant; if so, the correction is **refused** (409 Conflict, `PayrollPeriodLockedException`) — never silently applied — same fail-closed default as TDD §4.1. There is an explicit reopen workflow: `POST /payroll-periods/:id/reopen` (role `OWNER` only) sets `status = OPEN`, `reopenedAt`, `reopenedByUserId`, is itself an audited action (`AuditLog`, `entityType: 'PayrollPeriod'`, `action: 'payroll_period.reopened'`), and only then does a correction against `TimeLog`s in that period succeed. Locking (`POST /payroll-periods/:id/lock` or an implicit lock triggered by the existing §18 CSV export flow — exact trigger left to backend-engineer's implementation, consistent with this decision) is symmetric: whichever action can lock must have a corresponding, equally-direct unlock/reopen path (FDD §7.4's access-symmetry principle, applied here to period state rather than membership).*
+
+*Revision note (2026-09-24): C4 ("Multiple breaks per shift," FDD §4.2) replaced `TimeLog.breakStartAt`/`breakEndAt` with a child `Break` entity, and the implementing engineer correctly did not guess at how `correct()`'s DTO should represent break edits under the new shape — shipping `clockInAt`/`clockOutAt`-only support as a safe interim instead. That interim is now resolved, not deferred: §8.4's own 2026-09-09 revision note already establishes that a correction "that touches only `breakStartAt`/`breakEndAt`" is a real, expected case (it's the whole reason that note carves out a "did this correction touch `clockOutAt`" trigger distinct from "was any field corrected"). Break-time correction was already load-bearing design intent before C4, not a new feature being requested now, so this is a direct application of FDD §1/§6's "one real value per record, never hidden" — a wrong break punch is exactly the kind of raw-value error §8.3's opening paragraph says must be correctable, on the same terms as `clockInAt`/`clockOutAt`. **Decision:** `CorrectTimeLogRequestDto` gains an optional `breaks?: { breakStartAt: string; breakEndAt?: string }[]`. When present, it is a **full replacement** of the `TimeLog`'s `Break` rows (existing `Break` rows for that `TimeLog` are deleted and replaced with the supplied set inside the same transaction as the recomputation) — not a per-`Break`-id patch. Full replacement matches how `clockInAt`/`clockOutAt` already work in this endpoint (the corrected value replaces the prior one; the caller isn't diffing fields), and a per-id edit contract (add/update/delete semantics keyed on `Break.id`) is exactly the kind of extra machinery INFRASTRUCTURE_FDD §8/§10's "don't build speculative infrastructure ahead of real need" principle argues against absent a concrete case requiring it. `correct()` re-runs §8.1's `computePaidMinutes` against the resulting `Break` set regardless of which fields were supplied, same as today. The `autoClosedAt`-clearing trigger is unchanged: a correction supplying `breaks` but not `clockOutAt` does **not** clear `autoClosedAt`, per §8.4's existing rule. The pre-write `AuditLog.metadata.before` capture (§13) already snapshots the full row and must now also snapshot the prior `Break` rows for that `TimeLog`, so a break correction is fully recoverable, not just "something changed."*
 
 ### 8.4 Abandoned shift handling (resolves review finding #5)
 
@@ -898,6 +991,7 @@ Flow: `POST /restaurants/:id/schedules/ai-generate` validates `@RequiresFeature(
 | 3. Rate limiting | `throttle:login:<email>` | rolling window (15 min) | Caps failed `POST /auth/login` attempts per account — resolves gap flagged in review: no mitigation existed against credential-stuffing/brute-force on Owner/Manager accounts, which carry no MFA (FDD §3) |
 | 3. Rate limiting | `throttle:password-reset:<email>` | rolling window (1h) | Caps `POST /auth/forgot-password` request spam per account, same reasoning as `throttle:invite` |
 | 3. Rate limiting | `throttle:report-export:<restaurantId>` | rolling window (60s) | Shared bucket between `GET /restaurants/:id/reports/payroll` and its `/export.csv` sibling (§18.2) — both run the identical cursor-paginated `groupBy` over a caller-controlled up-to-1-year range; more generous than `throttle:enroll` since these routes are authenticated OWNER/MANAGER-only, not kiosk-facing |
+| 3. Rate limiting | `throttle:client-errors:<companyId>:<ip>` (or `throttle:client-errors:<ip>` when no `companyId` was supplied) | rolling window (60s) | Caps `POST /client-errors` (§5, observability module) — 20/60s per scope; unauthenticated, so scoped by IP (and by client-supplied `companyId`, log-only context, when present) rather than by a resolved tenant |
 | 4. Caching — flags | `flags:<companyId>:<key>` | 300s | §7 |
 | 4. Caching — refresh revocation | `refresh:revoked:<tokenHash>` | matches token's remaining TTL | O(1) revocation check instead of a DB round trip per refresh |
 | 4. Caching — payroll policy | `policy:restaurant:<id>` / `policy:company:<id>` | 300s, invalidated on write | Read on every clock-out; write is rare (manager settings screen) |
@@ -952,7 +1046,7 @@ Same DTO classes also carry `@nestjs/swagger`'s `@ApiProperty()` — three decor
 ### 13.3 Error Handling
 
 - Domain errors (policy not found, code expired, device revoked) throw typed exceptions (`CodeExpiredException`, `DeviceRevokedException`) caught by a global `HttpExceptionFilter` that maps them to stable HTTP status + error-code payloads (`{ statusCode, errorCode, message }`) — `errorCode` is the stable contract `packages/api-client` and the frontends switch on, not the human-readable `message`.
-- Every write to `Company`, `Restaurant`, `Staff`, `Shift`, `CompanyFeatureFlag`, `Device`, `PayrollAdjustmentPolicy`, `TimeLog` (added per §8.3, review finding #4), and `CompanyMembership`/`RestaurantManager`/`Invite` (added per §6.4, review finding #8 — granting access to a company or restaurant is an audited event) goes through a shared `AuditLogInterceptor` that writes an `AuditLog` row post-commit — this is enforced structurally (the interceptor is registered on the relevant controllers, not opt-in per method) so no new mutating endpoint on these models can be added without also being audited. `Staff` and `Shift` are included on the same basis as every other tenant-owned CRUD entity here — adding/removing a staff member or editing a published schedule is exactly the kind of change the company-visible audit log (§5) and Platform Admin audit viewer (FDD §9.1) are meant to surface; there's no principled reason the model list should stop short of them. For `TimeLog` specifically, the interceptor captures the full pre-write row (not just the diffed fields) into `metadata.before`, since a correction (§8.3) needs the original punch times recoverable, not just "something changed." The interceptor also populates `AuditLog.restaurantId` whenever the audited entity carries one (all of the above except `Company`/`CompanyFeatureFlag`, which are company-level) — this is what makes the Manager-scoped filter on `GET /companies/:id/audit-log` (§5) possible without a join back to each entity type at read time.
+- Every write to `Company`, `Restaurant`, `Staff`, `Shift`, `CompanyFeatureFlag`, `Device`, `PayrollAdjustmentPolicy`, `TimeLog` (added per §8.3, review finding #4), `CompanyMembership`/`RestaurantManager`/`Invite` (added per §6.4, review finding #8 — granting access to a company or restaurant is an audited event), and — *revision note (2026-09-24), added as each's respective now-in-scope feature landed* — `PayrollPeriod` (lock/reopen, §8.3), `UserMfa` (enroll/verify/disable, §6.8) goes through a shared `AuditLogInterceptor` that writes an `AuditLog` row post-commit — this is enforced structurally (the interceptor is registered on the relevant controllers, not opt-in per method) so no new mutating endpoint on these models can be added without also being audited. `Staff` and `Shift` are included on the same basis as every other tenant-owned CRUD entity here — adding/removing a staff member or editing a published schedule is exactly the kind of change the company-visible audit log (§5) and Platform Admin audit viewer (FDD §9.1) are meant to surface; there's no principled reason the model list should stop short of them. For `TimeLog` specifically, the interceptor captures the full pre-write row (not just the diffed fields) into `metadata.before`, since a correction (§8.3) needs the original punch times recoverable, not just "something changed." The interceptor also populates `AuditLog.restaurantId` whenever the audited entity carries one (all of the above except `Company`/`CompanyFeatureFlag`, which are company-level) — this is what makes the Manager-scoped filter on `GET /companies/:id/audit-log` (§5) possible without a join back to each entity type at read time.
 - The exception filter logs the full error (stack + context) via the structured logger (§14) before mapping it to the client-facing envelope above — the stack trace reaches CloudWatch Logs, never the HTTP response.
 
 ## 14. Logging & Observability
@@ -1047,6 +1141,8 @@ Metrics beyond CloudWatch's own ECS/RDS/ElastiCache service metrics (`INFRASTRUC
 
 `docker-compose.yml` services: `postgres`, `redis`, `adminer`, plus (dev-only) `api` running both HTTP and the BullMQ worker in-process via `nest start`. Production split — separating the BullMQ worker into its own container so a slow Gemini call can't starve HTTP request-handling capacity — is not yet decided in either FDD; flagged here as the concrete reason that split matters, and tracked as an open item in `INFRASTRUCTURE_FDD.md` §12 now that the hosting target (ECS Fargate) is picked.
 
+*Revision note (2026-09-24): decided and shipped — in-process (unchanged default) in dev, a separate worker process in production, gated by a new `WORKER_MODE` env var (`web` | `worker` | `all`, default `all`). `BaseQueueService.onModuleInit()` (`packages/queue/src/base-queue.service.ts`) always constructs the producer-side BullMQ `Queue` regardless of mode (a `web` process must still be able to enqueue jobs), but skips constructing the consumer-side `Worker` when `WORKER_MODE=web`. `apps/api/src/worker.main.ts` is a new entrypoint that boots the same `AppModule` via `NestFactory.createApplicationContext()` — no HTTP listener, no Socket.io wiring — so the same providers/processors (`AbandonedShiftProcessor`, `EmailSuppressionProcessor`, `BillingEventProcessor`, `AiScheduleProcessor`) instantiate there instead. `apps/api/Dockerfile` is unchanged at the default `CMD` (still boots `main.js`); the same image runs as the worker process by overriding the container command to run `worker.main.js` with `WORKER_MODE=worker` set — no second image/build. The corresponding ECS worker-service compute template is deferred (see `INFRASTRUCTURE_FDD.md` §12's matching revision note) — not built as part of this change.*
+
 ## 17. Open Technical Questions
 
 - **Rounding/grace interaction**: §8's `applyRounding` NEAREST-with-grace formula is a first-pass interpretation of FDD §6's fields, now internally consistent with its own worked example (fixed in review — grace only affects NEAREST, not UP/DOWN), but it still hasn't been validated against a real payroll-policy example from a customer. Confirm with product before this ships past Phase 5.
@@ -1061,6 +1157,8 @@ Metrics beyond CloudWatch's own ECS/RDS/ElastiCache service metrics (`INFRASTRUC
 
   *Decision: this is an implementation defect to fix, not a further product tradeoff to weigh — the intended semantics were already specified correctly in §8.1's comment; the code just doesn't reach them outside a domain where they're moot. Fix at the policy-configuration boundary, not by adding more branch logic to `applyRounding`: `PayrollAdjustmentPolicy` create/update DTOs must reject (fail-closed, TDD §4.1) any `gracePeriodMinutes > Math.floor(roundingIncrementMinutes / 2)`. This is the minimal fix — it keeps `applyRounding` exactly as written (correct and non-contradictory throughout its now-enforced valid domain) rather than inventing a tie-break rule for a grace configuration no real payroll policy would set (INFRASTRUCTURE_FDD §8/§10's "don't build speculative behavior ahead of real need" applies equally to over-engineering a formula for an input we're instead going to disallow). Handing back to backend-engineer: add the DTO-level bound check plus `payroll-adjustment.calculator.spec.ts` cases at `grace === floor(increment/2)` (accepted, boundary) and `grace === floor(increment/2) + 1` (rejected at the policy layer, never reaches the calculator). No change to `applyRounding` itself — its algorithm is confirmed correct for all inputs it will now ever actually receive.*
 - **`AsyncLocalStorage` vs. Nest's `REQUEST`-scoped providers** for `TenantGuard` context propagation (§4.1): both work; `AsyncLocalStorage` avoids the performance cost of request-scoped DI resolution on every provider in the graph, but needs care that it's set before Prisma middleware runs on any nested/parallel query. Prototype both in Phase 0.
+
+  *Revision note (2026-09-24): this item is resolved and shipped — `AsyncLocalStorage` was chosen, per §4.1's design. `apps/api/src/common/tenant/tenant-context.ts` defines the store (`tenantContextStorage`) plus `getCompanyId()`/`getTenantContext()`/`runWithTenantContext()`/`setTenantContext()`. Confirmed via `grep -rn "Scope.REQUEST" apps/api/src` that no `REQUEST`-scoped provider exists anywhere in `apps/api` — the `Scope.REQUEST` alternative was not adopted. The store is established at the Express-middleware layer, not inside a Nest guard: `TenantContextMiddleware` (`apps/api/src/common/tenant/tenant-context.middleware.ts`) runs `tenantContextStorage.run({}, next)` once per request, and `TenantGuard` (`tenant.guard.ts`) then mutates that same store in place via `setTenantContext(...)` once it resolves `companyId`/`userId`/`role` from the JWT/device token. This split exists because `AsyncLocalStorage.enterWith` called from inside a Nest `CanActivate` guard does not reliably survive into later interceptors/controller/service code for that same request — a documented gotcha of Nest's RxJS-based pipeline internals — whereas establishing the store once at the middleware layer, then mutating it in place, propagates reliably through the rest of the pipeline. `apps/api/src/common/tenant/tenant-scoping.middleware.ts` (the Prisma middleware) reads `getCompanyId()` and throws fail-closed if it is absent for a tenant-scoped model query, per §4.1.*
 
 ---
 
