@@ -1,0 +1,1 @@
+export { useRequirePlatformAdmin } from './useRequirePlatformAdmin';
