@@ -334,6 +334,32 @@ export class AuthService {
    * success issues the same access/refresh token pair an ordinary (non-MFA) login would have.
    */
   async completeMfaChallenge(rawChallengeToken: string, code: string) {
+    const userId = await this.verifyMfaChallengeToken(rawChallengeToken);
+
+    const codeResult = await this.mfaService.verifyEnabledCode(userId, code);
+    if (!codeResult.valid) {
+      throw new UnauthorizedException('Invalid TOTP or recovery code.');
+    }
+
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    return this.buildFullLoginResult(user);
+  }
+
+  /**
+   * Resolves (and fully verifies — signature + expiry + `purpose` claim) the `userId` a given
+   * `mfaChallengeToken` was minted for, without consuming a second factor. Exists so
+   * `AuthController.mfaChallenge` can rate-limit brute-force attempts against the fixed,
+   * account-scoped key `throttle:mfa-challenge:<userId>` (TDD §12) BEFORE checking the
+   * TOTP/recovery code — rate-limiting by the token itself instead would be bypassable, since
+   * `login()` mints a fresh token on every successful password login, letting an attacker who
+   * already knows the password just re-call `POST /auth/login` to obtain a fresh, unthrottled
+   * bucket and keep brute-forcing the second factor indefinitely.
+   */
+  async resolveMfaChallengeUserId(rawChallengeToken: string): Promise<string> {
+    return this.verifyMfaChallengeToken(rawChallengeToken);
+  }
+
+  private async verifyMfaChallengeToken(rawChallengeToken: string): Promise<string> {
     let payload: { sub: string; purpose: string };
     try {
       payload = await this.jwt.verifyAsync(rawChallengeToken);
@@ -343,14 +369,7 @@ export class AuthService {
     if (payload.purpose !== MFA_CHALLENGE_TOKEN_PURPOSE) {
       throw new UnauthorizedException('Invalid or expired MFA challenge token.');
     }
-
-    const codeResult = await this.mfaService.verifyEnabledCode(payload.sub, code);
-    if (!codeResult.valid) {
-      throw new UnauthorizedException('Invalid TOTP or recovery code.');
-    }
-
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: payload.sub } });
-    return this.buildFullLoginResult(user);
+    return payload.sub;
   }
 
   private async signMfaChallengeToken(userId: string): Promise<string> {

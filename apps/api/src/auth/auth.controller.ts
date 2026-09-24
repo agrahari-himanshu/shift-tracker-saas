@@ -96,16 +96,25 @@ export class AuthController {
    * Rate-limited per TDD §12's `throttle:<name>:<scope>` precedent (login/PIN/enrollment/
    * invites) — a TOTP/recovery code is a much smaller guessable space than a password, so this
    * endpoint is exactly the kind of brute-force surface that precedent exists to cover.
-   * Scoped by `mfaChallengeToken` itself (not email/userId, both unknown until the token is
-   * verified) — a fresh login attempt mints a fresh token, so this doesn't cross-penalize
-   * unrelated login attempts for the same account.
+   * Scoped by the challenge token's resolved `userId` (`AuthService.resolveMfaChallengeUserId`),
+   * NOT the `mfaChallengeToken` value itself — `login()` mints a fresh token on every
+   * successful password login, so scoping by the token would let an attacker who already knows
+   * the password just re-call `POST /auth/login` for a fresh, unthrottled bucket and keep
+   * brute-forcing the second factor indefinitely. Scoping by `userId` makes the limit properly
+   * account-scoped, the same way `throttle:login:<email>` is.
    */
   @Post('mfa/challenge')
   @HttpCode(HttpStatus.OK)
   async mfaChallenge(@Body() body: MfaChallengeRequestDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokensResponseDto> {
     const MFA_CHALLENGE_LIMIT = 10;
     const MFA_CHALLENGE_WINDOW_SECONDS = 15 * 60;
-    if (await this.rateLimiter.isExceeded('mfa-challenge', body.mfaChallengeToken, MFA_CHALLENGE_LIMIT)) {
+
+    // Resolves + fully verifies the token (signature, expiry, purpose claim) without consuming
+    // a second-factor attempt — an invalid/expired token surfaces the same generic 401 it
+    // always did, just raised here instead of inside `completeMfaChallenge`.
+    const userId = await this.authService.resolveMfaChallengeUserId(body.mfaChallengeToken);
+
+    if (await this.rateLimiter.isExceeded('mfa-challenge', userId, MFA_CHALLENGE_LIMIT)) {
       throw new RateLimitExceededException();
     }
 
@@ -113,7 +122,7 @@ export class AuthController {
     try {
       result = await this.authService.completeMfaChallenge(body.mfaChallengeToken, body.code);
     } catch (err) {
-      await this.rateLimiter.recordOccurrence('mfa-challenge', body.mfaChallengeToken, MFA_CHALLENGE_WINDOW_SECONDS);
+      await this.rateLimiter.recordOccurrence('mfa-challenge', userId, MFA_CHALLENGE_WINDOW_SECONDS);
       throw err;
     }
 

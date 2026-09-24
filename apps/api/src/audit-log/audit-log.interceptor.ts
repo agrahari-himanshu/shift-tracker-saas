@@ -131,7 +131,7 @@ export class AuditLogInterceptor implements NestInterceptor {
   private redactBody(body: unknown): unknown {
     if (!body || typeof body !== 'object') return body;
     const clone: Record<string, unknown> = { ...(body as Record<string, unknown>) };
-    for (const key of ['password', 'newPassword', 'pin', 'token', 'code']) {
+    for (const key of ['password', 'newPassword', 'pin', 'token', 'code', 'mfaChallengeToken']) {
       if (key in clone) clone[key] = '[redacted]';
     }
     return clone;

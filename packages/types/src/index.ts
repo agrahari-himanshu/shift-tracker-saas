@@ -25,6 +25,7 @@ export * from './auth/verify-mfa-request.dto';
 export * from './auth/verify-mfa-response.dto';
 export * from './auth/disable-mfa-request.dto';
 export * from './auth/mfa-challenge-request.dto';
+export * from './auth/mfa-status-response.dto';
 
 // Companies
 export * from './companies/company-response.dto';

@@ -183,7 +183,21 @@ export class MfaService {
       if (recoveryCode.consumedAt) continue;
       const matches = await bcrypt.compare(code, recoveryCode.codeHash);
       if (matches) {
-        await this.prisma.recoveryCode.update({ where: { id: recoveryCode.id }, data: { consumedAt: new Date() } });
+        // Optimistic conditional update — same `WHERE consumedAt IS NULL`, zero-rows-affected
+        // pattern TDD §6.8/§9 uses for `DeviceEnrollmentCode` redemption. A plain `findUnique`
+        // then unconditional `update` (the earlier version of this method) let two concurrent
+        // requests presenting the *same* recovery code both observe `consumedAt: null` and both
+        // succeed — double-consuming a single-use code. Re-checking `consumedAt: null` inside
+        // the `WHERE` closes that TOCTOU gap: only the request that actually flips the row wins;
+        // the loser sees `count === 0` and falls through to the "invalid" result below rather
+        // than being treated as having presented a valid code.
+        const { count } = await this.prisma.recoveryCode.updateMany({
+          where: { id: recoveryCode.id, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+        if (count !== 1) {
+          continue;
+        }
         await this.auditLogService.record({
           companyId: await this.resolveCompanyIdForAudit(userId),
           actorUserId: userId,

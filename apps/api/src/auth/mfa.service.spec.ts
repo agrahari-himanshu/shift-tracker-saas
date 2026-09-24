@@ -14,7 +14,7 @@ function makeConfigStub() {
   return { get: jest.fn((_key: string, def: unknown) => (_key === 'MFA_ENCRYPTION_KEY' ? TEST_KEY_HEX : def)) } as any;
 }
 
-interface FakeUserMfaRow {
+interface StubUserMfaRow {
   id: string;
   userId: string;
   secretEncrypted: string;
@@ -23,7 +23,7 @@ interface FakeUserMfaRow {
   updatedAt: Date;
 }
 
-interface FakeRecoveryCodeRow {
+interface StubRecoveryCodeRow {
   id: string;
   userMfaId: string;
   codeHash: string;
@@ -31,7 +31,7 @@ interface FakeRecoveryCodeRow {
   createdAt: Date;
 }
 
-function makePrismaStub(opts: { users?: Array<{ id: string; passwordHash: string }>; userMfas?: FakeUserMfaRow[]; recoveryCodes?: FakeRecoveryCodeRow[] }) {
+function makePrismaStub(opts: { users?: Array<{ id: string; passwordHash: string }>; userMfas?: StubUserMfaRow[]; recoveryCodes?: StubRecoveryCodeRow[] }) {
   const users = opts.users ?? [];
   const userMfas = opts.userMfas ?? [];
   const recoveryCodes = opts.recoveryCodes ?? [];
@@ -50,7 +50,7 @@ function makePrismaStub(opts: { users?: Array<{ id: string; passwordHash: string
     upsert: jest.fn(async ({ where, create, update }: any) => {
       const existingIdx = userMfas.findIndex((m) => m.userId === where.userId);
       if (existingIdx === -1) {
-        const row: FakeUserMfaRow = { id: nextId('mfa'), enabledAt: null, createdAt: new Date(), updatedAt: new Date(), ...create };
+        const row: StubUserMfaRow = { id: nextId('mfa'), enabledAt: null, createdAt: new Date(), updatedAt: new Date(), ...create };
         userMfas.push(row);
         return row;
       }
@@ -72,7 +72,7 @@ function makePrismaStub(opts: { users?: Array<{ id: string; passwordHash: string
 
   const recoveryCodeDelegate = {
     create: jest.fn(async ({ data }: any) => {
-      const row: FakeRecoveryCodeRow = { id: nextId('rc'), consumedAt: null, createdAt: new Date(), ...data };
+      const row: StubRecoveryCodeRow = { id: nextId('rc'), consumedAt: null, createdAt: new Date(), ...data };
       recoveryCodes.push(row);
       return row;
     }),
@@ -81,6 +81,16 @@ function makePrismaStub(opts: { users?: Array<{ id: string; passwordHash: string
       if (!row) throw new Error('recoveryCode not found');
       Object.assign(row, data);
       return row;
+    }),
+    // Mirrors the real optimistic-conditional-update shape `MfaService.verifyEnabledCode` uses
+    // (`WHERE id = ... AND consumedAt IS NULL`) — `count` is 0 if another "concurrent" call
+    // already consumed the row between this stub's read and this update, exactly like a real
+    // `UPDATE ... WHERE consumedAt IS NULL` racing against a concurrent transaction would.
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const row = recoveryCodes.find((c) => c.id === where.id && (where.consumedAt === undefined || c.consumedAt === where.consumedAt));
+      if (!row) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
     }),
     deleteMany: jest.fn(async ({ where }: any) => {
       const before = recoveryCodes.length;
@@ -218,7 +228,7 @@ describe('MfaService (TDD §6.8, implements FDD §7.1)', () => {
       const result = await service.verifyEnabledCode('user-1', code);
 
       expect(result).toEqual({ valid: true, usedRecoveryCode: false });
-      expect(prisma.recoveryCode.update).not.toHaveBeenCalled();
+      expect(prisma.recoveryCode.updateMany).not.toHaveBeenCalled();
     });
 
     it('accepts a valid unconsumed recovery code and marks it consumed exactly once', async () => {
@@ -226,7 +236,10 @@ describe('MfaService (TDD §6.8, implements FDD §7.1)', () => {
 
       const first = await service.verifyEnabledCode('user-1', rawRecoveryCode);
       expect(first).toEqual({ valid: true, usedRecoveryCode: true });
-      expect(prisma.recoveryCode.update).toHaveBeenCalledWith({ where: { id: 'rc-1' }, data: { consumedAt: expect.any(Date) } });
+      expect(prisma.recoveryCode.updateMany).toHaveBeenCalledWith({
+        where: { id: 'rc-1', consumedAt: null },
+        data: { consumedAt: expect.any(Date) },
+      });
 
       // Second attempt with the SAME recovery code must fail — single-use.
       const second = await service.verifyEnabledCode('user-1', rawRecoveryCode);
@@ -244,6 +257,34 @@ describe('MfaService (TDD §6.8, implements FDD §7.1)', () => {
       const service = new MfaService(prisma, makeConfigStub(), makeAuditLogStub());
       const result = await service.verifyEnabledCode('user-1', '123456');
       expect(result).toEqual({ valid: false, usedRecoveryCode: false });
+    });
+
+    it('TOCTOU race: two concurrent presentations of the SAME recovery code must not both succeed', async () => {
+      // Regression test for the double-consumption bug the optimistic `updateMany({ where:
+      // { id, consumedAt: null } })` guard closes: an earlier version of this method did a
+      // plain `findUnique` then an unconditional `update` by id, so two concurrent callers
+      // could both observe `consumedAt: null` and both be told the code was valid.
+      const { service, prisma, rawRecoveryCode } = await setupEnabledAccount();
+
+      // Simulate genuine concurrency: both calls' `bcrypt.compare` + `updateMany` race, but the
+      // stub's `updateMany` re-checks `consumedAt: null` against the shared in-memory row at
+      // the moment each call actually runs it — exactly like two concurrent Postgres
+      // transactions racing on `WHERE consumedAt IS NULL` would, only one `UPDATE` affects a row.
+      const [first, second] = await Promise.all([
+        service.verifyEnabledCode('user-1', rawRecoveryCode),
+        service.verifyEnabledCode('user-1', rawRecoveryCode),
+      ]);
+
+      const outcomes = [first, second];
+      const successes = outcomes.filter((r) => r.valid && r.usedRecoveryCode);
+      const failures = outcomes.filter((r) => !r.valid);
+
+      // Exactly one of the two concurrent presentations wins; the other is rejected as invalid
+      // — never both succeeding (double-consumption) and never both failing (the code WAS
+      // valid and unconsumed at the start of this race).
+      expect(successes).toHaveLength(1);
+      expect(failures).toHaveLength(1);
+      expect(prisma.recoveryCode.updateMany).toHaveBeenCalledTimes(2);
     });
   });
 
