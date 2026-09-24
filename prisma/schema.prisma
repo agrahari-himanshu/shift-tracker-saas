@@ -85,6 +85,12 @@ model User {
   passwordHash    String
   emailVerifiedAt DateTime?
   isPlatformAdmin Boolean   @default(false)
+  // FDD §3/§8.2 (2026-09-24 GDPR/CCPA revision) — right-to-erasure marker, distinct from
+  // `isDeleted` (there is no `isDeleted` on User at all): non-null once `DataErasureService`
+  // has irreversibly scrubbed `email`/`passwordHash` for this account. Self-erasure only
+  // (DataLifecycleController); a User with `ownedCompanies` cannot be erased without
+  // transferring/deleting those companies first (out of scope here — see erasure.service.ts).
+  erasedAt        DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -290,6 +296,12 @@ model Staff {
   weeklyHourCap     Decimal?   @db.Decimal(6, 2)
   employmentDetails Json? // free-form — title, hourly rate display, etc.; not used in payroll math
   isDeleted         Boolean    @default(false)
+  // FDD §3/§8.2 (2026-09-24 GDPR/CCPA revision) — right-to-erasure marker, distinct from
+  // `isDeleted`. `isDeleted` remains a reversible, in-place soft delete for normal product use;
+  // `erasedAt` non-null means `DataErasureService` has irreversibly scrubbed `name`/`pinHash`/
+  // `employmentDetails` for this row. Shift/TimeLog rows (payroll data) referencing this staffId
+  // are never touched by erasure — only this row's own PII columns.
+  erasedAt          DateTime?
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
 
