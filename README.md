@@ -46,6 +46,17 @@ Created via `POST /restaurants` + `POST /restaurants/:id/staff` under the Owner 
 | Staff name | Jane Kiosk |
 | PIN | `1234` |
 
+### Bulk demo/test dataset (multiple companies, restaurants, staff, shifts, timelogs, billing)
+Seeded via `pnpm --filter api seed:demo-data` (not run automatically — no demo data exists until you run it). Wipe-and-reseed: rerunning it deletes and recreates everything under the three demo company slugs below, so it's safe to run repeatedly.
+
+Creates 3 companies (`demo-harbor-grill` / PRO+ACTIVE, `demo-north-star-cafe` / FREE+TRIALING, `demo-lighthouse-diner` / ENTERPRISE+SUSPENDED+PAST_DUE) spanning both payment providers, with restaurants, staff, shifts (past/upcoming/draft), timelogs covering completed/auto-deduct/abandoned/currently-clocked-in scenarios, devices, enrollment codes, payroll policies, feature flag overrides, invites (pending/consumed/expired), invoices, billing events, and audit logs.
+
+| Field | Value |
+|---|---|
+| Owner/manager email pattern | `demo-owner-<company-slug>@example.com`, `demo-manager-<n>-<company-slug>@example.com` |
+| Password (all seeded users) | `DemoPass123!` |
+| Kiosk PIN (first staff member of each restaurant) | `1234` |
+
 ## Regenerating these from scratch
 
 ```bash
@@ -66,6 +77,9 @@ curl -X POST http://localhost:3000/restaurants -H "Authorization: Bearer <access
 
 curl -X POST http://localhost:3000/restaurants/<restaurantId>/staff -H "Authorization: Bearer <accessToken>" -H 'Content-Type: application/json' \
   --data-raw '{"name":"Jane Kiosk","pin":"1234"}'
+
+# Bulk demo/test dataset (companies, restaurants, staff, shifts, timelogs, billing) — safe to rerun
+pnpm --filter api seed:demo-data
 ```
 
 Note: the Owner account's email is not verified (`emailVerifiedAt: null`) — signup/login do not currently block on this, but some flows may expect a verified email. Verification emails go through the console adapter in dev (check the API log for the link) rather than a real inbox.

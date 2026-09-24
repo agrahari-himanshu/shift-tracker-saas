@@ -468,20 +468,20 @@ Status: Phases 1–7 Complete ✅ (backend + frontend implementation for Restaur
 
 ### Database Migrations & Setup
 
-- [ ] **Postgres role creation** (Phase 1 closeout)
-  - [ ] Create non-superuser app role
-  - [ ] Grant explicit `SELECT/INSERT/UPDATE/DELETE` on tenant-scoped tables
-  - [ ] Test: `tenant-isolation.e2e-spec.ts` confirms role lacks `BYPASSRLS`
+- [x] **Postgres role creation** (Phase 1 closeout) — `docker/init-app-role.sh` (2026-09-18 verification)
+  - [x] Create non-superuser app role — `shift_tracker_app` role, `LOGIN`/`NOINHERIT`, no `BYPASSRLS`
+  - [x] Grant explicit `SELECT/INSERT/UPDATE/DELETE` on tenant-scoped tables — via `GRANT ALL PRIVILEGES ON ALL TABLES`/`ALTER DEFAULT PRIVILEGES` in `docker/init-app-role.sh`
+  - [x] Test: `tenant-isolation.e2e-spec.ts` confirms role lacks `BYPASSRLS`
 
-- [ ] **RLS policy deployment**
-  - [ ] Already designed in `TECHNICAL_DESIGN.md` §4.2
-  - [ ] Verify policies on all tenant-scoped tables
+- [x] **RLS policy deployment** — `prisma/migrations/*_add_rls_policies/migration.sql` and successors (2026-09-18 verification)
+  - [x] Already designed in `TECHNICAL_DESIGN.md` §4.2
+  - [x] Verify policies on all tenant-scoped tables — `tenant-isolation.e2e-spec.ts` + the billing-models RLS describe block (2026-09-15 verification)
 
-- [ ] **Partial unique index migrations** (hand-edited SQL)
-  - [ ] `PayrollAdjustmentPolicy`: one COMPANY-scope row per company
-  - [ ] `PayrollAdjustmentPolicy`: one RESTAURANT-scope row per restaurant
-  - [ ] `DeviceEnrollmentCode`: unique code per restaurant while unconsumed
-  - [ ] `TimeLog`: one open `TimeLog` per staff member
+- [x] **Partial unique index migrations** (hand-edited SQL) — all four confirmed present in `prisma/migrations/0_init/migration.sql` (2026-09-18 verification)
+  - [x] `PayrollAdjustmentPolicy`: one COMPANY-scope row per company — `uniq_company_scope_policy`
+  - [x] `PayrollAdjustmentPolicy`: one RESTAURANT-scope row per restaurant — `uniq_restaurant_scope_policy`
+  - [x] `DeviceEnrollmentCode`: unique code per restaurant while unconsumed — `uniq_active_enrollment_code`
+  - [x] `TimeLog`: one open `TimeLog` per staff member — `uniq_one_open_timelog_per_staff`; the duplicate `CREATE UNIQUE INDEX` in `20260908190000_add_timelog_open_shift_unique_index` (redundant with `0_init`, broke a from-empty `migrate deploy`) was made idempotent (2026-09-17 fix, PR #2)
 
 ### Deployment Preparation
 
