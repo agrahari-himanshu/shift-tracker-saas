@@ -86,3 +86,49 @@ export const PaginationRoot = styled(Box)(({ theme }) => ({
   padding: theme.spacing(1.5, 2),
   borderTop: `1px solid ${theme.palette.divider}`,
 })) as any;
+
+// Virtualized path (frontend TDD §7.2) — same `TableWrap` shell, but bounded
+// to a fixed scroll viewport (`$containerHeight`, px) with `overflow-y: auto`
+// so `useVirtualizer`'s `getScrollElement` has something to measure/scroll.
+// `$containerHeight` is transient (style-only, never reaches the DOM).
+export const VirtualScrollBody = styled(TableContainer, {
+  shouldForwardProp: (prop) => prop !== '$containerHeight',
+})<{ $containerHeight: number }>(({ theme, $containerHeight }) => ({
+  borderRadius: 16,
+  border: `1px solid ${theme.palette.divider}`,
+  backgroundColor: theme.palette.background.paper,
+  overflowY: 'auto',
+  maxHeight: theme.spacing($containerHeight),
+  '& table': {
+    borderCollapse: 'separate',
+    borderSpacing: 0,
+  },
+})) as any;
+
+// Leading/trailing spacer `<tr>`s that stand in for the rows scrolled past
+// above/below the measured window — this is what lets `tbody` keep only the
+// virtual items in the DOM while the scrollbar still reflects the *measured*
+// total height (per-row heights come from `measureElement`, not a fixed
+// estimate). `$height` is transient (style-only).
+export const VirtualSpacerRow = styled(TableRow, {
+  shouldForwardProp: (prop) => prop !== '$height',
+})<{ $height: number }>(({ $height }) => ({
+  height: $height,
+  padding: 0,
+  border: 'none',
+  '& td': {
+    padding: 0,
+    border: 'none',
+  },
+})) as any;
+
+// Same visual treatment as `BodyRow`, plus a `measureElement` ref target for
+// dynamic row-height measurement (TimeLogRow's tooltip content needs its real
+// rendered height, not a fixed guess).
+export const VirtualBodyRow = styled(TableRow)(({ theme }) => ({
+  cursor: 'default',
+  transition: 'background-color 0.1s',
+  '&:hover': {
+    backgroundColor: theme.palette.background.default,
+  },
+})) as any;
