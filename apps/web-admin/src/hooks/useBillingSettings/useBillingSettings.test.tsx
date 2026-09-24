@@ -32,7 +32,11 @@ const subscription = {
 describe('useBillingSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(billingService.listInvoices).mockResolvedValue({ items: [], total: 0 });
+    vi.mocked(billingService.listInvoices).mockResolvedValue({
+      items: [], total: 0,
+      page: 0,
+      pageSize: 0
+    });
   });
 
   it('fetches the subscription on mount and exposes it as `subscription`', async () => {
