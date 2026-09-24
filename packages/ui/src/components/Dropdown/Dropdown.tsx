@@ -51,8 +51,13 @@ export const Dropdown = memo(function Dropdown({
   };
 
   return (
-    <StyledFormControl error={Boolean(error)} disabled={disabled} size="small">
-      <InputLabel id={labelId} size="small" shrink={hasValue || undefined}>
+    // `variant="outlined"` is passed to both `FormControl` and `InputLabel` explicitly.
+    // `InputLabel` normally infers it from `FormControl` context, but relying on that context
+    // here left the label using the "standard" variant's translate/scale math (detached to the
+    // left, not resting in the notch) while the border's notch used the outlined one — the same
+    // distrust-implicit-context reasoning as driving `shrink`/`notched` off `value` above.
+    <StyledFormControl error={Boolean(error)} disabled={disabled} size="small" variant="outlined">
+      <InputLabel id={labelId} size="small" variant="outlined" shrink={hasValue || undefined}>
         {label}
       </InputLabel>
       <Select
