@@ -154,10 +154,10 @@ export class PlatformAdminService {
    * negotiated pricing." Creates or updates a manually-managed `ENTERPRISE` `Subscription` for
    * this company with a negotiated price, entirely outside `PaymentProviderAdapter`/webhooks
    * (§2's revision note): `provider` is set to the company's real, already-known
-   * `Company.paymentProvider` (§4's original non-null decision for that field — this is not a
-   * fake value, it's genuinely which provider this company is configured on), while
+   * `Company.paymentProvider` (§4's original non-null decision for that field — this is a real
+   * value, genuinely which provider this company is configured on), while
    * `providerCustomerId`/`providerSubscriptionId` stay `null` — the same "no real provider
-   * reference, don't fake one" signal §7's nullable-ids precedent already established.
+   * reference, leave it null" signal §7's nullable-ids precedent already established.
    * `BillingService.requireProviderSubscriptionId` (used by `changePlan`/`cancelSubscription`)
    * already fails closed (409) against a null `providerSubscriptionId`, so this manual
    * subscription is automatically protected from an accidental live-provider mutation with no
