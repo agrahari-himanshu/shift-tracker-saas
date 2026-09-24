@@ -11,17 +11,22 @@ import { TimeLogsService } from './timelogs.service';
 import { PayrollPolicyResolver } from './payroll-policy-resolver';
 import { AbandonedShiftHandler } from './abandoned-shift.handler';
 import { WeeklyHourCapService } from './weekly-hour-cap.service';
+import { PayrollPeriodsController } from './payroll-periods.controller';
+import { RestaurantPayrollPeriodsController } from './restaurant-payroll-periods.controller';
+import { PayrollPeriodsService } from './payroll-periods.service';
 
 @Module({
   // AuthModule: JwtAuthGuard/TenantGuard/RolesGuard/AuthorizationService for the admin-facing
-  // routes (`correct`, `history`, restaurant-scoped list). DevicesModule: `DeviceAuthGuard` for
-  // the kiosk punch routes (TDD §9) — imported (not re-declared) so both this module and
-  // `devices` share the same `DeviceAuthGuard`/`DevicesService` instances. RestaurantsModule:
-  // `RestaurantsService`, so the list route can 404 a cross-tenant restaurant id the same way
+  // routes (`correct`, `history`, restaurant-scoped list, and the payroll-period create/lock/
+  // reopen routes below — TDD §8's module table treats payroll-period endpoints as part of
+  // `timelogs`). DevicesModule: `DeviceAuthGuard` for the kiosk punch routes (TDD §9) — imported
+  // (not re-declared) so both this module and `devices` share the same `DeviceAuthGuard`/
+  // `DevicesService` instances. RestaurantsModule: `RestaurantsService`, so the list route (and
+  // `RestaurantPayrollPeriodsController`) can 404 a cross-tenant restaurant id the same way
   // `StaffController` does. CacheModule: `RateLimiterService`'s Redis-backed
   // `throttle:pin:<restaurantId>:<staffId>` counters (§12.3).
   imports: [AuthModule, RestaurantsModule, DevicesModule, CacheModule, ConfigModule],
-  controllers: [TimeLogsController],
+  controllers: [TimeLogsController, PayrollPeriodsController, RestaurantPayrollPeriodsController],
   providers: [
     TimeLogsService,
     PayrollPolicyResolver,
@@ -30,7 +35,8 @@ import { WeeklyHourCapService } from './weekly-hour-cap.service';
     AbandonedShiftProcessor,
     WeeklyHourCapService,
     RateLimiterService,
+    PayrollPeriodsService,
   ],
-  exports: [TimeLogsService, PayrollPolicyResolver],
+  exports: [TimeLogsService, PayrollPolicyResolver, PayrollPeriodsService],
 })
 export class TimelogsModule {}

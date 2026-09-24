@@ -9,11 +9,21 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { bootstrapLookup } from '../common/prisma/bootstrap-lookup';
 import { runWithTenantContext } from '../common/tenant/tenant-context';
 import { NotificationsService } from '../notifications/notifications.service';
+import { MfaService } from './mfa.service';
 
 const PASSWORD_BCRYPT_COST = 12;
 const EMAIL_VERIFICATION_TTL_HOURS = 24;
 const PASSWORD_RESET_TTL_HOURS = 1;
 const REFRESH_TOKEN_TTL_DAYS = 30;
+// TDD §6.8 — short-lived on purpose: this token's only job is to carry "first factor already
+// verified, waiting on second factor" across the gap between POST /auth/login and
+// POST /auth/mfa/challenge, not to be a session credential of its own.
+const MFA_CHALLENGE_TOKEN_TTL_MINUTES = 10;
+// Distinguishes this token's payload shape from an ordinary `AccessTokenPayload` (JwtStrategy
+// never sees this token — it's verified directly in `completeMfaChallenge()`, never through
+// `JwtAuthGuard` — but the `purpose` claim still guards against a challenge token being
+// mistakenly accepted anywhere an access token is expected, or vice versa).
+const MFA_CHALLENGE_TOKEN_PURPOSE = 'mfa-challenge';
 
 export interface CompanyCreatedEventPayload {
   companyId: string;
@@ -48,6 +58,7 @@ export class AuthService {
     private readonly notifications: NotificationsService,
     private readonly eventEmitter: EventEmitter2,
     private readonly logger: PinoLogger,
+    private readonly mfaService: MfaService,
   ) {
     this.logger.setContext('AuthService');
   }
@@ -288,6 +299,13 @@ export class AuthService {
     };
   }
 
+  /**
+   * TDD §6.8 (implements FDD §7.1) — once `enabledAt` is set on a user's `UserMfa` row, first-
+   * factor success here must NOT issue session tokens: it returns a short-lived
+   * `mfaChallengeToken` instead, and the caller completes login via `completeMfaChallenge()`
+   * (`POST /auth/mfa/challenge`). A user with no `UserMfa` row, or one whose enrollment was
+   * never confirmed (`enabledAt` still null), logs in exactly as before this feature existed.
+   */
   async login(email: string, password: string) {
     const user = await this.prisma.user.findUnique({ where: { email } });
     // Generic message either way — no account-enumeration via response shape (US-1.2).
@@ -295,6 +313,79 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
+    if (await this.mfaService.isEnabled(user.id)) {
+      return {
+        mfaRequired: true as const,
+        mfaChallengeToken: await this.signMfaChallengeToken(user.id),
+      };
+    }
+
+    // `mfaRequired: false` explicitly present (not just absent) on this branch too — makes this
+    // a proper discriminated union on the literal `mfaRequired` field so
+    // `AuthController.login`'s `if (result.mfaRequired)` narrows reliably, rather than relying
+    // on the pre-MFA object shape's `mfaRequired` key being entirely absent.
+    const fullResult = await this.buildFullLoginResult(user);
+    return { mfaRequired: false as const, ...fullResult };
+  }
+
+  /**
+   * `POST /auth/mfa/challenge` (TDD §6.8) — the second step of login. Verifies the short-lived
+   * challenge token minted by `login()`, then a TOTP or recovery code via `MfaService`, and on
+   * success issues the same access/refresh token pair an ordinary (non-MFA) login would have.
+   */
+  async completeMfaChallenge(rawChallengeToken: string, code: string) {
+    const userId = await this.verifyMfaChallengeToken(rawChallengeToken);
+
+    const codeResult = await this.mfaService.verifyEnabledCode(userId, code);
+    if (!codeResult.valid) {
+      throw new UnauthorizedException('Invalid TOTP or recovery code.');
+    }
+
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    return this.buildFullLoginResult(user);
+  }
+
+  /**
+   * Resolves (and fully verifies — signature + expiry + `purpose` claim) the `userId` a given
+   * `mfaChallengeToken` was minted for, without consuming a second factor. Exists so
+   * `AuthController.mfaChallenge` can rate-limit brute-force attempts against the fixed,
+   * account-scoped key `throttle:mfa-challenge:<userId>` (TDD §12) BEFORE checking the
+   * TOTP/recovery code — rate-limiting by the token itself instead would be bypassable, since
+   * `login()` mints a fresh token on every successful password login, letting an attacker who
+   * already knows the password just re-call `POST /auth/login` to obtain a fresh, unthrottled
+   * bucket and keep brute-forcing the second factor indefinitely.
+   */
+  async resolveMfaChallengeUserId(rawChallengeToken: string): Promise<string> {
+    return this.verifyMfaChallengeToken(rawChallengeToken);
+  }
+
+  private async verifyMfaChallengeToken(rawChallengeToken: string): Promise<string> {
+    let payload: { sub: string; purpose: string };
+    try {
+      payload = await this.jwt.verifyAsync(rawChallengeToken);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired MFA challenge token.');
+    }
+    if (payload.purpose !== MFA_CHALLENGE_TOKEN_PURPOSE) {
+      throw new UnauthorizedException('Invalid or expired MFA challenge token.');
+    }
+    return payload.sub;
+  }
+
+  private async signMfaChallengeToken(userId: string): Promise<string> {
+    return this.jwt.signAsync(
+      { sub: userId, purpose: MFA_CHALLENGE_TOKEN_PURPOSE },
+      { expiresIn: `${MFA_CHALLENGE_TOKEN_TTL_MINUTES}m` },
+    );
+  }
+
+  /**
+   * Shared tail of a completed login (ordinary or post-MFA-challenge): resolve the user's
+   * primary company/role, fetch full membership/restaurant-assignment context, and issue a
+   * fresh access + refresh token pair. Extracted so `login()` (no-MFA path) and
+   * `completeMfaChallenge()` (post-MFA path) produce byte-identical response shapes.
+   */
+  private async buildFullLoginResult(user: { id: string; isPlatformAdmin: boolean; email: string; emailVerifiedAt: Date | null; createdAt: Date }) {
     let companyId: string | undefined;
     let role: string | undefined;
 

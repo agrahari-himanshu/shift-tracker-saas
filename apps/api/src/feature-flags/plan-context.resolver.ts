@@ -5,6 +5,12 @@
 export interface PlanLimits {
   maxRestaurants?: number;
   maxStaffPerRestaurant?: number;
+  /**
+   * BILLING_FDD §14 (2026-09-24, product decision C6) — plan-tiered AI-generation quota.
+   * `undefined` means this plan has no cap (e.g. ENTERPRISE), never "0" — same "don't collapse
+   * absence into a number" discipline `maxRestaurants`/`maxStaffPerRestaurant` already follow.
+   */
+  aiGenerationsPerMonth?: number;
 }
 
 export interface PlanContext {

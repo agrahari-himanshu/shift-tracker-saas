@@ -51,7 +51,15 @@ export { StatusBadge } from './components/StatusBadge';
 export type { StatusBadgeProps } from './components/StatusBadge';
 
 export { DataTable } from './components/DataTable';
-export type { DataTableColumn, DataTableProps } from './components/DataTable';
+export { DataTableFilterBar } from './components/DataTable';
+export type {
+  DataTableColumn,
+  DataTableFilterBarProps,
+  DataTableFilterDef,
+  DataTableFilterValues,
+  DataTableLoadMode,
+  DataTableProps,
+} from './components/DataTable';
 
 export { Divider } from './components/Divider';
 export type { DividerProps } from './components/Divider';
@@ -79,6 +87,21 @@ export type { EmptyStateProps } from './components/EmptyState';
 export { StatTile } from './components/StatTile';
 export type { StatTileProps } from './components/StatTile';
 
+export { AppErrorBoundary } from './components/AppErrorBoundary';
+export type { AppErrorBoundaryProps } from './components/AppErrorBoundary';
+
+export { MfaQrCode } from './components/MfaQrCode';
+export type { MfaQrCodeProps } from './components/MfaQrCode';
+
+export { MfaSecretReveal } from './components/MfaSecretReveal';
+export type { MfaSecretRevealProps } from './components/MfaSecretReveal';
+
+export { MfaCodeField } from './components/MfaCodeField';
+export type { MfaCodeFieldProps, MfaCodeMode } from './components/MfaCodeField';
+
+export { MfaRecoveryCodesReveal } from './components/MfaRecoveryCodesReveal';
+export type { MfaRecoveryCodesRevealProps } from './components/MfaRecoveryCodesReveal';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
@@ -94,6 +117,12 @@ export type {
   UseSortableColumnsReturn,
 } from './hooks/useSortableColumns';
 
+export { useTableFilters } from './hooks/useTableFilters';
+export type { UseTableFiltersReturn } from './hooks/useTableFilters';
+
+export { useInfiniteList } from './hooks/useInfiniteList';
+export type { UseInfiniteListReturn } from './hooks/useInfiniteList';
+
 export { useFormValidationState } from './hooks/useFormValidationState';
 
 export { useCountdown } from './hooks/useCountdown';
@@ -108,3 +137,10 @@ export { useDebouncedValue } from './hooks/useDebouncedValue';
 
 export { useToast } from './hooks/useToast';
 export type { UseToastReturn, ToastVariant } from './hooks/useToast';
+
+// Error reporting utilities (frontend TDD §10 revision note, 2026-09-24)
+export { buildClientErrorReport } from './utils/clientErrorReport';
+export type { ClientErrorReport, ClientErrorReporter } from './utils/clientErrorReport';
+
+export { installGlobalErrorReporting } from './utils/installGlobalErrorReporting';
+export type { InstallGlobalErrorReportingOptions } from './utils/installGlobalErrorReporting';

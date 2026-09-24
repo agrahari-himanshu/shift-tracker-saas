@@ -1,0 +1,215 @@
+name: Deploy (prod-* tier)
+
+# Extends ci.yml's affected-graph-gated pattern for the actual deploy step: only build/
+# push/deploy an app whose affected graph changed relative to the previous commit on
+# main. Targets the target production architecture (docs/INFRASTRUCTURE_FDD.md §2-§4,
+# §6) provisioned by infra/cloudformation/prod-*.yaml — NOT the minimal-cost EC2 tier
+# (scripts/deploy-api.sh / scripts/deploy-frontends.sh stay the manual deploy path for
+# that tier and are unaffected by this workflow).
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  AWS_REGION: us-east-1
+  ECS_CLUSTER: shift-tracker-prod
+  ECR_REPOSITORY: shift-tracker-api
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # apps/api — build -> test -> Docker build -> ECR push -> ECS rolling deploy of
+  # both `api` and `worker` services -> run the prisma migrate deploy one-shot task.
+  # Mirrors scripts/deploy-api.sh's intent (build the same image, run migrations once)
+  # translated from "rsync + docker compose on an EC2 box" to "push to ECR + ECS deploy".
+  # ---------------------------------------------------------------------------
+  deploy-api:
+    if: contains(needs.detect-affected.outputs.affected, 'api')
+    needs: detect-affected
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: pnpm/action-setup@v2
+        with:
+          version: 10
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run api tests
+        run: pnpm test --filter=api...
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shift_tracker_test
+          REDIS_URL: redis://localhost:6379
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push api image
+        env:
+          ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          # Same build context/Dockerfile as apps/api/Dockerfile's runtime stage
+          # (docker compose -f docker-compose.prod.yml up -d --build on the minimal-cost tier).
+          docker build -f apps/api/Dockerfile -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" .
+          docker tag "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+
+      - name: Register new task definition revisions with the pushed image tag
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          for FAMILY in shift-tracker-prod-api shift-tracker-prod-worker shift-tracker-prod-migrate; do
+            aws ecs describe-task-definition --task-definition "$FAMILY" --query taskDefinition > "$FAMILY.json"
+            NEW_IMAGE="${{ steps.ecr-login.outputs.registry }}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+            jq --arg IMAGE "$NEW_IMAGE" \
+              '.containerDefinitions[0].image = $IMAGE |
+               del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)' \
+              "$FAMILY.json" > "$FAMILY.new.json"
+            aws ecs register-task-definition --cli-input-json "file://$FAMILY.new.json" > /dev/null
+          done
+
+      - name: Run prisma migrate deploy (one-shot ECS task, prod-30-compute.yaml's MigrateTaskDefinition)
+        env:
+          PRIVATE_SUBNET_IDS: ${{ secrets.PROD_PRIVATE_SUBNET_IDS }}
+          WORKER_SG_ID: ${{ secrets.PROD_WORKER_SG_ID }}
+        run: |
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "$ECS_CLUSTER" \
+            --task-definition shift-tracker-prod-migrate \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${PRIVATE_SUBNET_IDS}],securityGroups=[${WORKER_SG_ID}],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "Migration task: $TASK_ARN"
+          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
+          EXIT_CODE=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "Migration task exited with code $EXIT_CODE" >&2
+            exit 1
+          fi
+
+      - name: Rolling deploy — api service
+        run: |
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service api \
+            --task-definition shift-tracker-prod-api --force-new-deployment
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services api
+
+      - name: Rolling deploy — worker service
+        run: |
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service worker \
+            --task-definition shift-tracker-prod-worker --force-new-deployment
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services worker
+
+  # ---------------------------------------------------------------------------
+  # apps/web-* — build -> S3 sync -> CloudFront invalidation. Mirrors
+  # scripts/deploy-frontends.sh's build+sync steps, adding the CloudFront invalidation
+  # the minimal-cost tier's plain S3-website-hosting doesn't need.
+  # ---------------------------------------------------------------------------
+  deploy-web:
+    needs: detect-affected
+    if: |
+      contains(needs.detect-affected.outputs.affected, 'web-admin') ||
+      contains(needs.detect-affected.outputs.affected, 'web-platform') ||
+      contains(needs.detect-affected.outputs.affected, 'web-kiosk')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - app: web-admin
+            bucket_secret: PROD_WEB_ADMIN_BUCKET
+            distribution_secret: PROD_WEB_ADMIN_DISTRIBUTION_ID
+          - app: web-platform
+            bucket_secret: PROD_WEB_PLATFORM_BUCKET
+            distribution_secret: PROD_WEB_PLATFORM_DISTRIBUTION_ID
+          - app: web-kiosk
+            bucket_secret: PROD_WEB_KIOSK_BUCKET
+            distribution_secret: PROD_WEB_KIOSK_DISTRIBUTION_ID
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: pnpm/action-setup@v2
+        with:
+          version: 10
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build ${{ matrix.app }}
+        run: pnpm --filter "${{ matrix.app }}" build
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Sync ${{ matrix.app }}/dist to S3
+        run: |
+          aws s3 sync "apps/${{ matrix.app }}/dist" "s3://${{ secrets[matrix.bucket_secret] }}" --delete
+
+      - name: Invalidate CloudFront distribution
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ secrets[matrix.distribution_secret] }}" \
+            --paths "/*"
+
+  # ---------------------------------------------------------------------------
+  # Shared affected-graph detection, same pattern as ci.yml's per-job
+  # `pnpm <task> --filter=...[origin/<base>]` filters, surfaced once here so both deploy
+  # job groups can gate on it without every app rebuilding on every push to main.
+  # ---------------------------------------------------------------------------
+  detect-affected:
+    runs-on: ubuntu-latest
+    outputs:
+      affected: ${{ steps.detect.outputs.affected }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: pnpm/action-setup@v2
+        with:
+          version: 10
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compute affected apps since previous commit on main
+        id: detect
+        run: |
+          AFFECTED=$(pnpm turbo run build --filter=...[HEAD^1] --dry-run=json | jq -c '[.tasks[].package] | unique')
+          echo "affected=$AFFECTED" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,638 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  ECS Fargate compute for the prod-* tier (docs/INFRASTRUCTURE_FDD.md §2/§10): one ECR
+  repository shared by two Fargate services built from the same api image — `api`
+  (behind an ALB, autoscaled on CPU/mem + ALB request count) and `worker` (no ingress,
+  autoscaled on CPU/mem independently) — differentiated purely by the WORKER_MODE task
+  env var. Also defines a one-shot `prisma migrate deploy` task definition intended to
+  be run via `ecs run-task` from the CI/CD pipeline (.github/workflows/deploy.yml).
+
+  This matches the app-side plumbing already shipped for the BullMQ worker-process
+  split (INFRASTRUCTURE_FDD.md §12's 2026-09-24 revision note / TDD §16's matching
+  note): `WORKER_MODE` (`web`|`worker`|`all`) gates BullMQ `Worker` construction in
+  `packages/queue/src/base-queue.service.ts`, and `apps/api/src/worker.main.ts` is a
+  dedicated HTTP-less entrypoint for the worker process — the `worker` service below
+  overrides its container Command to run that entrypoint (not the default `main.js`)
+  and disables the image's HTTP-based Docker HEALTHCHECK, per that file's own comment,
+  since `worker.main.ts` never opens port 3000.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+  SecretsStackName:
+    Type: String
+  RdsStackName:
+    Type: String
+  ElastiCacheStackName:
+    Type: String
+  CertificateArn:
+    Type: String
+    Description: ACM certificate ARN for the api ALB HTTPS listener (must already exist in this region).
+  ImageTag:
+    Type: String
+    Default: latest
+  GeminiScheduleModel:
+    Type: String
+    Default: gemini-1.5-flash
+    Description: Plain (non-secret) env var — INFRASTRUCTURE_FDD.md §5 revision note.
+  LogLevel:
+    Type: String
+    Default: info
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+  ApiTaskCpu:
+    Type: String
+    Default: '512'
+  ApiTaskMemory:
+    Type: String
+    Default: '1024'
+  ApiDesiredCount:
+    Type: Number
+    Default: 2
+  ApiMinCapacity:
+    Type: Number
+    Default: 2
+  ApiMaxCapacity:
+    Type: Number
+    Default: 6
+  WorkerTaskCpu:
+    Type: String
+    Default: '512'
+  WorkerTaskMemory:
+    Type: String
+    Default: '1024'
+  WorkerDesiredCount:
+    Type: Number
+    Default: 1
+  WorkerMinCapacity:
+    Type: Number
+    Default: 1
+  WorkerMaxCapacity:
+    Type: Number
+    Default: 4
+
+Resources:
+  # --- ECR ---
+  EcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: shift-tracker-api
+      ImageScanningConfiguration:
+        scanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: >
+          {"rules":[{"rulePriority":1,"description":"Keep last 20 images","selection":
+          {"tagStatus":"any","countType":"imageCountMoreThan","countNumber":20},
+          "action":{"type":"expire"}}]}
+
+  # --- ECS cluster ---
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: shift-tracker-prod
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+
+  # --- Log groups (ECS log driver target — item 9's alarms/dashboard build on these) ---
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/shift-tracker-prod/api
+      RetentionInDays: !Ref LogRetentionDays
+
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/shift-tracker-prod/worker
+      RetentionInDays: !Ref LogRetentionDays
+
+  MigrateLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/shift-tracker-prod/migrate
+      RetentionInDays: !Ref LogRetentionDays
+
+  # --- IAM ---
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: shift-tracker-prod-ecs-execution-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ReadAppSecrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-JwtSecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-JwtRefreshSecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-DeviceJwtSecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-GeminiApiKeySecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-StripeSecretKeySecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-RazorpayKeyIdSecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-RazorpayKeySecretSecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-DbMasterCredentialsSecretArn'
+                  - Fn::ImportValue: !Sub '${SecretsStackName}-DbAppCredentialsSecretArn'
+                  - !Ref DatabaseUrlSecret
+                  - !Ref PrismaDirectUrlSecret
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: shift-tracker-prod-ecs-task-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SesSendOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ses:SendEmail
+                  - ses:SendRawEmail
+                Resource: '*'
+
+  # --- Derived connection-string secrets (built from prod-15's credential secrets +
+  # prod-20's RDS endpoint, which isn't known until RDS exists — hence these live here,
+  # not in prod-15). Dynamic references resolve at deploy time; safe to nest one secret's
+  # value inside another secret's SecretString. ---
+  DatabaseUrlSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: shift-tracker/prod/database-url
+      Description: DATABASE_URL — non-superuser shift_tracker_app role, RLS-enforced (TDD §4.2).
+      SecretString:
+        Fn::Sub:
+          - 'postgresql://shift_tracker_app:{{resolve:secretsmanager:${AppSecretName}:SecretString:password}}@${DbHost}:${DbPort}/shift_tracker'
+          - AppSecretName: shift-tracker/prod/db-app-credentials
+            DbHost:
+              Fn::ImportValue: !Sub '${RdsStackName}-DbEndpointAddress'
+            DbPort:
+              Fn::ImportValue: !Sub '${RdsStackName}-DbEndpointPort'
+
+  PrismaDirectUrlSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: shift-tracker/prod/prisma-direct-url
+      Description: PRISMA_DIRECT_URL — superuser, migrations only, never used by the running app (TDD §4.2).
+      SecretString:
+        Fn::Sub:
+          - 'postgresql://postgres:{{resolve:secretsmanager:${MasterSecretName}:SecretString:password}}@${DbHost}:${DbPort}/shift_tracker'
+          - MasterSecretName: shift-tracker/prod/db-master-credentials
+            DbHost:
+              Fn::ImportValue: !Sub '${RdsStackName}-DbEndpointAddress'
+            DbPort:
+              Fn::ImportValue: !Sub '${RdsStackName}-DbEndpointPort'
+
+  # --- ALB (api only — worker has no ingress) ---
+  Alb:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: shift-tracker-prod-alb
+      Type: application
+      Scheme: internet-facing
+      SecurityGroups:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-AlbSecurityGroupId'
+      Subnets:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-PublicSubnetAId'
+        - Fn::ImportValue: !Sub '${NetworkStackName}-PublicSubnetBId'
+
+  ApiTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: shift-tracker-prod-api-tg
+      TargetType: ip
+      Protocol: HTTP
+      Port: 3000
+      VpcId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 30
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Protocol: HTTPS
+      Port: 443
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref ApiTargetGroup
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            StatusCode: HTTP_301
+
+  # --- api task definition + service ---
+  ApiTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: shift-tracker-prod-api
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref ApiTaskCpu
+      Memory: !Ref ApiTaskMemory
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: api
+          Image: !Sub '${EcrRepository.RepositoryUri}:${ImageTag}'
+          PortMappings:
+            - ContainerPort: 3000
+          Environment:
+            - Name: WORKER_MODE
+              Value: web
+            - Name: NODE_ENV
+              Value: production
+            - Name: LOG_LEVEL
+              Value: !Ref LogLevel
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: GEMINI_SCHEDULE_MODEL
+              Value: !Ref GeminiScheduleModel
+            - Name: PORT
+              Value: '3000'
+            - Name: HOST
+              Value: 0.0.0.0
+            - Name: NOTIFICATIONS_ADAPTER
+              Value: ses
+            - Name: EMAIL_FROM
+              Value: no-reply@shift-tracker.example.com
+            - Name: REDIS_URL
+              Value:
+                Fn::Sub:
+                  - 'redis://${RedisHost}:${RedisPort}'
+                  - RedisHost:
+                      Fn::ImportValue: !Sub '${ElastiCacheStackName}-PrimaryEndPointAddress'
+                    RedisPort:
+                      Fn::ImportValue: !Sub '${ElastiCacheStackName}-PrimaryEndPointPort'
+          Secrets:
+            - Name: DATABASE_URL
+              ValueFrom: !Ref DatabaseUrlSecret
+            - Name: PRISMA_DIRECT_URL
+              ValueFrom: !Ref PrismaDirectUrlSecret
+            - Name: JWT_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-JwtSecretArn'
+            - Name: JWT_REFRESH_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-JwtRefreshSecretArn'
+            - Name: DEVICE_JWT_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-DeviceJwtSecretArn'
+            - Name: GEMINI_API_KEY
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-GeminiApiKeySecretArn'
+            - Name: STRIPE_SECRET_KEY
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-StripeSecretKeySecretArn'
+            - Name: RAZORPAY_KEY_ID
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-RazorpayKeyIdSecretArn'
+            - Name: RAZORPAY_KEY_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-RazorpayKeySecretSecretArn'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ApiLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: api
+
+  ApiService:
+    Type: AWS::ECS::Service
+    DependsOn: HttpsListener
+    Properties:
+      ServiceName: api
+      Cluster: !Ref EcsCluster
+      TaskDefinition: !Ref ApiTaskDefinition
+      DesiredCount: !Ref ApiDesiredCount
+      LaunchType: FARGATE
+      HealthCheckGracePeriodSeconds: 60
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetAId'
+            - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetBId'
+          SecurityGroups:
+            - Fn::ImportValue: !Sub '${NetworkStackName}-ApiTasksSecurityGroupId'
+      LoadBalancers:
+        - ContainerName: api
+          ContainerPort: 3000
+          TargetGroupArn: !Ref ApiTargetGroup
+
+  # --- worker task definition + service (no ALB ingress) ---
+  WorkerTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: shift-tracker-prod-worker
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref WorkerTaskCpu
+      Memory: !Ref WorkerTaskMemory
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: worker
+          Image: !Sub '${EcrRepository.RepositoryUri}:${ImageTag}'
+          # Dedicated HTTP-less entrypoint (apps/api/src/worker.main.ts) — not the default
+          # main.js the api service and Dockerfile CMD run. See that file's own doc comment.
+          Command:
+            - node
+            - apps/api/dist/apps/api/src/worker.main.js
+          # The image's Docker HEALTHCHECK (apps/api/Dockerfile) polls HTTP GET /health, which
+          # worker.main.ts never serves — override with a trivial always-pass check per the
+          # Dockerfile's own comment recommending an ECS-native/CMD-NONE override here instead.
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - 'exit 0'
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 10
+          Environment:
+            - Name: WORKER_MODE
+              Value: worker
+            - Name: NODE_ENV
+              Value: production
+            - Name: LOG_LEVEL
+              Value: !Ref LogLevel
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: GEMINI_SCHEDULE_MODEL
+              Value: !Ref GeminiScheduleModel
+            - Name: PORT
+              Value: '3000'
+            - Name: HOST
+              Value: 0.0.0.0
+            - Name: NOTIFICATIONS_ADAPTER
+              Value: ses
+            - Name: EMAIL_FROM
+              Value: no-reply@shift-tracker.example.com
+            - Name: REDIS_URL
+              Value:
+                Fn::Sub:
+                  - 'redis://${RedisHost}:${RedisPort}'
+                  - RedisHost:
+                      Fn::ImportValue: !Sub '${ElastiCacheStackName}-PrimaryEndPointAddress'
+                    RedisPort:
+                      Fn::ImportValue: !Sub '${ElastiCacheStackName}-PrimaryEndPointPort'
+          Secrets:
+            - Name: DATABASE_URL
+              ValueFrom: !Ref DatabaseUrlSecret
+            - Name: PRISMA_DIRECT_URL
+              ValueFrom: !Ref PrismaDirectUrlSecret
+            - Name: JWT_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-JwtSecretArn'
+            - Name: JWT_REFRESH_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-JwtRefreshSecretArn'
+            - Name: DEVICE_JWT_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-DeviceJwtSecretArn'
+            - Name: GEMINI_API_KEY
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-GeminiApiKeySecretArn'
+            - Name: STRIPE_SECRET_KEY
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-StripeSecretKeySecretArn'
+            - Name: RAZORPAY_KEY_ID
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-RazorpayKeyIdSecretArn'
+            - Name: RAZORPAY_KEY_SECRET
+              ValueFrom:
+                Fn::ImportValue: !Sub '${SecretsStackName}-RazorpayKeySecretSecretArn'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref WorkerLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: worker
+
+  WorkerService:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: worker
+      Cluster: !Ref EcsCluster
+      TaskDefinition: !Ref WorkerTaskDefinition
+      DesiredCount: !Ref WorkerDesiredCount
+      LaunchType: FARGATE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetAId'
+            - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetBId'
+          SecurityGroups:
+            - Fn::ImportValue: !Sub '${NetworkStackName}-WorkerTasksSecurityGroupId'
+
+  # --- One-shot migration task definition (INFRASTRUCTURE_FDD.md-implied CI/CD step) ---
+  # Not a service — no DesiredCount/scheduling. Invoked from CI/CD (.github/workflows/deploy.yml)
+  # via `aws ecs run-task` after a successful image push and before the service update, e.g.:
+  #
+  #   aws ecs run-task \
+  #     --cluster shift-tracker-prod \
+  #     --task-definition shift-tracker-prod-migrate \
+  #     --launch-type FARGATE \
+  #     --network-configuration "awsvpcConfiguration={subnets=[<private-subnet-ids>],securityGroups=[<worker-sg-id>],assignPublicIp=DISABLED}" \
+  #     --overrides '{"containerOverrides":[{"name":"migrate","command":["npx","prisma","migrate","deploy","--schema=prisma/schema.prisma"]}]}'
+  #
+  # then poll `aws ecs describe-tasks` until the task's last status is STOPPED and its
+  # container exit code is 0 before proceeding to the rolling service deploy.
+  MigrateTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: shift-tracker-prod-migrate
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: migrate
+          Image: !Sub '${EcrRepository.RepositoryUri}:${ImageTag}'
+          # DATABASE_URL intentionally omitted here — migrations always run against
+          # PRISMA_DIRECT_URL (the superuser connection), per TDD §4.2 / the existing
+          # infra/cloudformation/README.md "First-time database setup" instructions.
+          Command:
+            - npx
+            - prisma
+            - migrate
+            - deploy
+            - --schema=prisma/schema.prisma
+          Secrets:
+            - Name: PRISMA_DIRECT_URL
+              ValueFrom: !Ref PrismaDirectUrlSecret
+          Environment:
+            - Name: NODE_ENV
+              Value: production
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref MigrateLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: migrate
+
+  # --- Auto scaling: api (CPU/mem + ALB request-count target tracking) ---
+  ApiScalableTarget:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Properties:
+      ServiceNamespace: ecs
+      ResourceId: !Sub 'service/${EcsCluster}/${ApiService.Name}'
+      ScalableDimension: ecs:service:DesiredCount
+      MinCapacity: !Ref ApiMinCapacity
+      MaxCapacity: !Ref ApiMaxCapacity
+
+  ApiCpuScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: shift-tracker-prod-api-cpu
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref ApiScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ECSServiceAverageCPUUtilization
+        TargetValue: 60
+        ScaleInCooldown: 120
+        ScaleOutCooldown: 60
+
+  ApiMemScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: shift-tracker-prod-api-mem
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref ApiScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ECSServiceAverageMemoryUtilization
+        TargetValue: 70
+        ScaleInCooldown: 120
+        ScaleOutCooldown: 60
+
+  ApiRequestCountScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: shift-tracker-prod-api-request-count
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref ApiScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ALBRequestCountPerTarget
+          ResourceLabel:
+            Fn::Sub:
+              - '${LoadBalancerFullName}/${TargetGroupFullName}'
+              - LoadBalancerFullName: !GetAtt Alb.LoadBalancerFullName
+                TargetGroupFullName: !GetAtt ApiTargetGroup.TargetGroupFullName
+        TargetValue: 500
+        ScaleInCooldown: 120
+        ScaleOutCooldown: 60
+
+  # --- Auto scaling: worker (CPU/mem only — no ALB, scales independently of api) ---
+  WorkerScalableTarget:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Properties:
+      ServiceNamespace: ecs
+      ResourceId: !Sub 'service/${EcsCluster}/${WorkerService.Name}'
+      ScalableDimension: ecs:service:DesiredCount
+      MinCapacity: !Ref WorkerMinCapacity
+      MaxCapacity: !Ref WorkerMaxCapacity
+
+  WorkerCpuScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: shift-tracker-prod-worker-cpu
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref WorkerScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ECSServiceAverageCPUUtilization
+        TargetValue: 60
+        ScaleInCooldown: 120
+        ScaleOutCooldown: 60
+
+  WorkerMemScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: shift-tracker-prod-worker-mem
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref WorkerScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ECSServiceAverageMemoryUtilization
+        TargetValue: 70
+        ScaleInCooldown: 120
+        ScaleOutCooldown: 60
+
+Outputs:
+  EcrRepositoryUri:
+    Value: !GetAtt EcrRepository.RepositoryUri
+    Export:
+      Name: !Sub '${AWS::StackName}-EcrRepositoryUri'
+  EcsClusterName:
+    Value: !Ref EcsCluster
+    Export:
+      Name: !Sub '${AWS::StackName}-EcsClusterName'
+  ApiServiceName:
+    Value: !GetAtt ApiService.Name
+    Export:
+      Name: !Sub '${AWS::StackName}-ApiServiceName'
+  WorkerServiceName:
+    Value: !GetAtt WorkerService.Name
+    Export:
+      Name: !Sub '${AWS::StackName}-WorkerServiceName'
+  MigrateTaskDefinitionArn:
+    Value: !Ref MigrateTaskDefinition
+    Export:
+      Name: !Sub '${AWS::StackName}-MigrateTaskDefinitionArn'
+  AlbDnsName:
+    Value: !GetAtt Alb.DNSName
+    Export:
+      Name: !Sub '${AWS::StackName}-AlbDnsName'
+  AlbFullName:
+    Value: !GetAtt Alb.LoadBalancerFullName
+    Export:
+      Name: !Sub '${AWS::StackName}-AlbFullName'
+  ApiLogGroupName:
+    Value: !Ref ApiLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-ApiLogGroupName'
+  WorkerLogGroupName:
+    Value: !Ref WorkerLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-WorkerLogGroupName'

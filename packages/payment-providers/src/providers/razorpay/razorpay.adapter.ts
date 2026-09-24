@@ -50,6 +50,18 @@ interface RazorpayInvoiceEntity {
   amount_paid?: number;
   currency?: string;
   paid_at?: number | null;
+  // BILLING_FDD §2/§14 (2026-09-24, product decision C6) — CAPABILITY GAP, documented rather
+  // than faked: Razorpay's Subscriptions API (`plans.create`/`subscriptions.create`, used by
+  // this adapter) has no native automatic multi-jurisdiction tax engine equivalent to Stripe
+  // Tax — there is no "enable tax computation" flag on a Subscription Plan/Item the way
+  // `automatic_tax` works on a Stripe Checkout Session. Razorpay's tax support lives entirely
+  // in its separate Invoicing product (manually-linked per-line-item tax rates on a one-off
+  // invoice), which this adapter does not use. `tax_amount` below is a defensive passthrough in
+  // case a future/differently-configured Razorpay account ever populates it on a subscription
+  // invoice webhook payload — it is NOT evidence of an automatic tax engine, and
+  // `parseWebhookEvent`'s `invoice.paid` mapping below only forwards it when actually present,
+  // never synthesizing a value to pretend parity with `StripeAdapter`.
+  tax_amount?: number;
 }
 
 /**
@@ -149,14 +161,28 @@ export class RazorpayAdapter implements PaymentProviderAdapter {
     // as a downgrade: there's no proration reason to charge immediately when the price isn't
     // increasing.
     const isUpgrade = Number(newPlan.priceAmount) > Number(currentPlan.priceAmount);
-    const scheduleChangeAt: 'now' | 'cycle_end' = isUpgrade ? 'now' : 'cycle_end';
+
+    // BILLING_FDD §14 (2026-09-24 revision, product decision C6) — "mid-year downgrade on a
+    // yearly billing interval" edge case. Deferring a downgrade to `cycle_end` unconditionally
+    // (the plain monthly-interval behavior above) is fine when the next cycle is at most a month
+    // away; deferring it a full YEAR away on an annual `billingInterval` would leave the company
+    // paying for — and entitled to — the higher-priced plan for up to twelve months after
+    // requesting a downgrade, which is not what "downgrade" means to the caller. A yearly-
+    // interval downgrade is therefore treated like an upgrade for scheduling purposes: applied
+    // `'now'`, letting Razorpay's own `schedule_change_at: 'now'` proration mechanics (the same
+    // ones the upgrade branch already relies on) compute the prorated credit/adjustment for the
+    // unused portion of the current annual term — `BillingService` still only ever reads the
+    // normalized `effectiveAt` below, never Razorpay's proration math directly (§5's adapter
+    // precedent). A monthly-interval downgrade is unaffected and keeps deferring to `cycle_end`.
+    const isYearlyDowngrade = !isUpgrade && currentPlan.billingInterval === 'YEARLY';
+    const scheduleChangeAt: 'now' | 'cycle_end' = isUpgrade || isYearlyDowngrade ? 'now' : 'cycle_end';
 
     const updated = await this.razorpay.subscriptions.update(providerSubscriptionId, {
       plan_id: rzpPlan.id,
       schedule_change_at: scheduleChangeAt,
     });
 
-    if (isUpgrade) {
+    if (isUpgrade || isYearlyDowngrade) {
       return { effectiveAt: new Date() };
     }
     const effectiveAt = updated.current_end
@@ -231,6 +257,14 @@ export class RazorpayAdapter implements PaymentProviderAdapter {
           amount: (invoice.amount_paid ?? 0) / 100,
           currency: invoice.currency ?? '',
           paidAt: new Date((invoice.paid_at ?? 0) * 1000),
+          // BILLING_FDD §2/§14 (2026-09-24, product decision C6) — see
+          // `RazorpayInvoiceEntity.tax_amount`'s doc comment: this is a passthrough of whatever
+          // Razorpay happens to send, not evidence of a Razorpay-native automatic tax engine.
+          // `subtotalAmount` is never derived here (no reliable "pre-tax" field on this entity
+          // to derive it from without guessing) — left `undefined` rather than computed from
+          // `amount_paid - tax_amount`, which would silently assume `tax_amount` means what
+          // Stripe's `tax` field means.
+          taxAmount: invoice.tax_amount != null ? invoice.tax_amount / 100 : undefined,
         };
       }
       case 'invoice.payment_failed': {

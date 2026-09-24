@@ -41,6 +41,7 @@ export class BillingPlanContextResolver implements PlanContextResolver {
       limits: {
         maxRestaurants: plan.maxRestaurants ?? undefined,
         maxStaffPerRestaurant: plan.maxStaffPerRestaurant ?? undefined,
+        aiGenerationsPerMonth: plan.aiGenerationsPerMonth ?? undefined,
       },
     };
   }

@@ -1,0 +1,1 @@
+export { MfaSettingsPage } from './MfaSettingsPage';

@@ -7,6 +7,7 @@ import type {
   AuthTokensResponseDto,
   ForgotPasswordRequestDto,
   LoginRequestDto,
+  MfaChallengeRequestDto,
   ResetPasswordRequestDto,
   SignupRequestDto,
   VerifyEmailRequestDto,
@@ -17,6 +18,16 @@ export const authService = {
   signup: (body: SignupRequestDto) => httpClient.post<AuthTokensResponseDto>('/auth/signup', body),
 
   login: (body: LoginRequestDto) => httpClient.post<AuthTokensResponseDto>('/auth/login', body),
+
+  /**
+   * `POST /auth/mfa/challenge` (TDD §6.8) — the second step of a login that
+   * came back with `mfaRequired: true`. Lives here (not `mfaService`) since
+   * it's authenticated by the challenge token, not a bearer session, and
+   * returns the same `AuthTokensResponseDto` shape every other `/auth/*`
+   * call in this service does.
+   */
+  mfaChallenge: (body: MfaChallengeRequestDto) =>
+    httpClient.post<AuthTokensResponseDto>('/auth/mfa/challenge', body),
 
   refresh: () => httpClient.post<AuthTokensResponseDto>('/auth/refresh'),
 

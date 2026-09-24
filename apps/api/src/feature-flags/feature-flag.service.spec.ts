@@ -90,3 +90,41 @@ describe('FeatureFlagService.isEnabled resolution order (TDD §7.2)', () => {
     expect(cache.deleteFeatureFlagCache).toHaveBeenCalledWith('c1', 'AI_SCHEDULING');
   });
 });
+
+describe('FeatureFlagService.getAiGenerationMonthlyLimit (BILLING_FDD §14, product decision C6)', () => {
+  it('resolves the active plan\'s aiGenerationsPerMonth (e.g. FREE tier)', async () => {
+    const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: false }, null);
+    const cache = makeCacheStub();
+    const resolver = new StubResolver({ hasActivePlan: true, featureKeys: [], limits: { aiGenerationsPerMonth: 10 } });
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
+
+    expect(await service.getAiGenerationMonthlyLimit('c1')).toBe(10);
+  });
+
+  it('resolves a different, higher limit for a higher tier (e.g. PRO), proving quotas are plan-tiered', async () => {
+    const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: false }, null);
+    const cache = makeCacheStub();
+    const resolver = new StubResolver({ hasActivePlan: true, featureKeys: [], limits: { aiGenerationsPerMonth: 200 } });
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
+
+    expect(await service.getAiGenerationMonthlyLimit('c1')).toBe(200);
+  });
+
+  it('returns null (unlimited) when the active plan has no configured cap (e.g. ENTERPRISE)', async () => {
+    const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: false }, null);
+    const cache = makeCacheStub();
+    const resolver = new StubResolver({ hasActivePlan: true, featureKeys: [], limits: {} });
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
+
+    expect(await service.getAiGenerationMonthlyLimit('c1')).toBeNull();
+  });
+
+  it('returns null (unlimited) when there is no active plan context at all — distinct from an active plan with a cap of 0', async () => {
+    const prisma = makePrismaStub({ key: 'AI_SCHEDULING', defaultEnabled: false }, null);
+    const cache = makeCacheStub();
+    const resolver = new StubResolver({ hasActivePlan: false, featureKeys: [], limits: { aiGenerationsPerMonth: 999 } });
+    const service = new FeatureFlagService(prisma as any, cache as any, resolver);
+
+    expect(await service.getAiGenerationMonthlyLimit('c1')).toBeNull();
+  });
+});

@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  SNS topic + subscription wiring for SES bounce/complaint notifications
+  (docs/INFRASTRUCTURE_FDD.md §11 "Bounce/complaint routing"), consumed by the existing
+  `notifications` BullMQ processor (apps/api/src/notifications) — no new compute, reuses
+  the Redis/BullMQ infra already provisioned by prod-25-elasticache.yaml. This template
+  references, and does not duplicate, the domain-identity/DKIM setup in
+  infra/cloudformation/04-ses.yaml (deploy that first, once a sending domain exists).
+
+  App-code note (read, not modified, to confirm the config shape): the notifications
+  module currently reads NOTIFICATIONS_ADAPTER/EMAIL_FROM directly (see
+  apps/api/src/notifications/notifications.module.ts and
+  apps/api/src/notifications/adapters/ses-email.adapter.ts) and has no SQS/SNS consumer
+  today — there is no code path yet that reads bounce/complaint events off this topic.
+  This stack provisions the AWS-side wiring the FDD calls for; teaching the
+  `notifications` processor to actually subscribe to it (e.g. via an SQS queue behind
+  this topic and a BullMQ job that polls/consumes it) is an app-code change out of scope
+  for this IaC-only pass.
+
+Parameters:
+  SesDomainName:
+    Type: String
+    Description: The EmailIdentity domain from 04-ses.yaml (e.g. mail.example.com) that this topic's bounce/complaint feedback applies to.
+  NotificationEndpointEmail:
+    Type: String
+    Default: ''
+    Description: Optional email address to also receive bounce/complaint notifications directly (ops visibility, independent of the app's own consumption). Leave blank to skip.
+
+Conditions:
+  HasNotificationEmail: !Not [!Equals [!Ref NotificationEndpointEmail, '']]
+
+Resources:
+  SesFeedbackTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: shift-tracker-prod-ses-feedback
+      DisplayName: Shift Tracker prod SES bounce/complaint feedback
+
+  SesFeedbackTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref SesFeedbackTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowSesPublish
+            Effect: Allow
+            Principal:
+              Service: ses.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref SesFeedbackTopic
+            Condition:
+              StringEquals:
+                AWS:SourceAccount: !Ref AWS::AccountId
+
+  # Optional direct-to-email subscription for ops visibility (in addition to whatever the
+  # `notifications` processor eventually consumes off this same topic).
+  EmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasNotificationEmail
+    Properties:
+      TopicArn: !Ref SesFeedbackTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEndpointEmail
+
+  # Bounce/complaint notification configuration on the SES domain identity, per
+  # docs/INFRASTRUCTURE_FDD.md §11. References the identity created in 04-ses.yaml by
+  # name (SES config sets are identity-scoped, not stack-scoped, so no cross-stack import
+  # is needed — this resource attaches to whatever identity already exists for
+  # SesDomainName once 04-ses.yaml has been deployed for it).
+  BounceComplaintConfigSet:
+    Type: AWS::SES::ConfigurationSet
+    Properties:
+      Name: shift-tracker-prod-bounce-complaint
+
+  BounceEventDestination:
+    Type: AWS::SES::ConfigurationSetEventDestination
+    Properties:
+      ConfigurationSetName: !Ref BounceComplaintConfigSet
+      EventDestination:
+        Name: sns-bounce-complaint
+        Enabled: true
+        MatchingEventTypes:
+          - bounce
+          - complaint
+        SnsDestination:
+          TopicARN: !Ref SesFeedbackTopic
+
+Outputs:
+  SesFeedbackTopicArn:
+    Value: !Ref SesFeedbackTopic
+    Export:
+      Name: !Sub '${AWS::StackName}-SesFeedbackTopicArn'
+  BounceComplaintConfigSetName:
+    Value: !Ref BounceComplaintConfigSet
+    Export:
+      Name: !Sub '${AWS::StackName}-BounceComplaintConfigSetName'
+  Note:
+    Value: >-
+      Sending code must set the ConfigurationSetName (shift-tracker-prod-bounce-complaint)
+      on outbound SES sends for bounce/complaint events to route to this topic — SES only
+      applies a configuration set's event destinations to emails sent with that set
+      explicitly named (via ses:SendEmail's ConfigurationSetName param, or as an
+      account-level default). apps/api/src/notifications/adapters/ses-email.adapter.ts
+      does not currently pass one; wiring that is an app-code change out of scope here.

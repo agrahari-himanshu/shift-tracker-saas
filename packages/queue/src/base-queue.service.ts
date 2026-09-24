@@ -34,7 +34,21 @@ export abstract class BaseQueueService<TJobData = unknown> implements OnModuleIn
 
   onModuleInit(): void {
     const connection = { url: this.config.get<string>('REDIS_URL', 'redis://localhost:6379') };
+    // Producer side (`Queue`) is always constructed regardless of `WORKER_MODE` — even a
+    // `web`-mode process still needs to be able to enqueue jobs (e.g. a controller kicking off
+    // an AI-schedule generation job); only the consumer side (`Worker`) is mode-gated.
     this.queue = new Queue<TJobData>(this.queueName, { connection });
+
+    // INFRASTRUCTURE_FDD §12 / TDD §16 (2026-09-24 revision): in production, HTTP (`web`) and
+    // job-processing (`worker`) run as separate ECS services so a slow job (e.g. a Gemini call)
+    // can't starve HTTP request capacity. `WORKER_MODE` defaults to `all` (today's in-process
+    // behavior, unchanged for local dev) — a `web`-mode process must not construct a `Worker`
+    // at all, since a Worker actively polls Redis and runs job handlers in-process.
+    const workerMode = this.config.get<string>('WORKER_MODE', 'all');
+    if (workerMode === 'web') {
+      return;
+    }
+
     this.worker = new Worker<TJobData>(this.queueName, (job) => this.processJob(job), { connection });
     this.worker.on('failed', (job, err) => this.onJobFailed(job, err));
   }

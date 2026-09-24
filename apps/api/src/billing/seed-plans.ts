@@ -20,6 +20,8 @@ const PLANS: Array<{
   trialDays: number;
   maxRestaurants: number | null;
   maxStaffPerRestaurant: number | null;
+  // BILLING_FDD §14 (2026-09-24, product decision C6) — null = no plan-tiered AI-generation cap.
+  aiGenerationsPerMonth: number | null;
   featureKeys: string[];
 }> = [
   {
@@ -31,6 +33,7 @@ const PLANS: Array<{
     trialDays: 0,
     maxRestaurants: 1,
     maxStaffPerRestaurant: 10,
+    aiGenerationsPerMonth: 10,
     featureKeys: [],
   },
   {
@@ -42,6 +45,7 @@ const PLANS: Array<{
     trialDays: 14,
     maxRestaurants: 10,
     maxStaffPerRestaurant: 100,
+    aiGenerationsPerMonth: 200,
     featureKeys: ['AI_SCHEDULING', 'DEVICE_AUTH_TOKENS', 'PAYROLL_ADJUSTMENTS'],
   },
   {
@@ -53,6 +57,7 @@ const PLANS: Array<{
     trialDays: 14,
     maxRestaurants: null,
     maxStaffPerRestaurant: null,
+    aiGenerationsPerMonth: null,
     featureKeys: ['AI_SCHEDULING', 'DEVICE_AUTH_TOKENS', 'PAYROLL_ADJUSTMENTS'],
   },
 ];
@@ -75,6 +80,7 @@ async function main() {
           trialDays: plan.trialDays,
           maxRestaurants: plan.maxRestaurants,
           maxStaffPerRestaurant: plan.maxStaffPerRestaurant,
+          aiGenerationsPerMonth: plan.aiGenerationsPerMonth,
           featureKeys: plan.featureKeys,
         },
       });

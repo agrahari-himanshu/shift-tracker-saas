@@ -1,6 +1,43 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEnum, IsInt, IsOptional, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsEnum, IsInt, IsOptional, Min, ValidateNested } from 'class-validator';
 import { GracePeriodWithinRoundingIncrement } from './grace-period-within-rounding-increment.validator';
+
+/**
+ * TDD §8.1/§8.2 revision note (2026-09-24) — jurisdiction-specific overtime/meal-break rules,
+ * now in scope (FDD §3/§6). Nested and fully optional: a company/restaurant with no jurisdiction
+ * rule configured is unaffected (existing flat weekly-cap/rounding behavior, unchanged).
+ */
+export class MealBreakRuleDto {
+  @IsInt()
+  @Min(0)
+  @ApiProperty({ example: 300, description: 'A meal break is required once worked minutes exceed this threshold.' })
+  requiredAfterMinutes!: number;
+
+  @IsInt()
+  @Min(0)
+  @ApiProperty({ example: 30, description: 'The longest single closed break must reach at least this many minutes.' })
+  minimumDurationMinutes!: number;
+}
+
+export class JurisdictionRuleDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    example: 480,
+    description: 'California-style daily overtime threshold, in minutes (e.g. 480 = 8hr). null = no daily-OT rule.',
+  })
+  dailyOvertimeThresholdMinutes?: number | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MealBreakRuleDto)
+  @ApiProperty({ required: false, nullable: true, type: MealBreakRuleDto })
+  mealBreak?: MealBreakRuleDto | null;
+}
 
 /**
  * TDD §8.2/§3 — request body for `PUT /companies/:id/payroll-policy` and
@@ -46,4 +83,10 @@ export class UpsertPayrollPolicyRequestDto {
   @Min(0)
   @ApiProperty({ required: false, nullable: true, example: 360, description: 'null = auto-deduct never triggers.' })
   autoDeductBreakThresholdMinutes?: number | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => JurisdictionRuleDto)
+  @ApiProperty({ required: false, nullable: true, type: JurisdictionRuleDto })
+  jurisdictionRule?: JurisdictionRuleDto | null;
 }

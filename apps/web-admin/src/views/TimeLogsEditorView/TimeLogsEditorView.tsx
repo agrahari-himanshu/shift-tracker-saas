@@ -1,18 +1,30 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Typography } from '@mui/material';
 import { DataTable, DataTableColumn, Loader, useDisclosure, useToast } from '@shift-tracker/ui';
+import { ApiError } from '@shift-tracker/api-client';
 import type { TimeLogResponseDto } from '@shift-tracker/types';
 import { useTimeTracking } from '../../hooks/useTimeTracking';
 import { useStaffManagement } from '../../hooks/useStaffManagement';
+import { usePayrollPeriod } from '../../hooks/usePayrollPeriod';
+import { useAuth } from '../../hooks/useAuth';
 import { TimeLogRow } from '../../components/TimeLogRow';
 import { TimeLogCorrectionDialog } from '../../components/TimeLogCorrectionDialog';
 import type { TimeLogCorrectionFormValues } from '../../components/TimeLogCorrectionDialog';
 import { AbandonedShiftBanner } from '../../components/AbandonedShiftBanner';
+import { PayrollPeriodStatus } from '../../components/PayrollPeriodStatus';
 import { Header, Root } from './TimeLogsEditorView.styles';
 
 export interface TimeLogsEditorViewProps {
   restaurantId: string;
 }
+
+// Static config passed through to `DataTable`'s virtualization opt-in
+// (frontend TDD §7.2) — the row-height guess is only the initial estimate
+// used before `TimeLogRow`'s real (measured) height settles, since it
+// includes variable-height tooltip-trigger content; `containerHeight` is a
+// `theme.spacing()`-unit count for the bounded scroll viewport.
+const TIME_LOG_ROW_ESTIMATE_HEIGHT = 88;
+const TIME_LOG_TABLE_CONTAINER_HEIGHT_UNITS = 70;
 
 /**
  * Composes `useTimeTracking(restaurantId)` (the one composed hook per frontend
@@ -26,13 +38,24 @@ export interface TimeLogsEditorViewProps {
  * banner (see that view's doc comment) — it stays composed there too for now
  * since removing it is outside this task's scope, but this is the intended
  * long-term home per that comment.
+ *
+ * Also composes `usePayrollPeriod(restaurantId)` (payroll-period locking, C3) and
+ * reads `useAuth().memberships` for the OWNER-only lock/reopen gate, the same
+ * "check role via `useAuth()` in the View" pattern `AdminShellView`/`DashboardView`
+ * already use (there is no restaurant-scoped role in `AuthMembershipDto` yet, so
+ * this is company-role-only, same defense-in-depth gap `TimeLogsEditorPage`'s route
+ * guard already documents — the server is the real enforcement point).
  */
 export function TimeLogsEditorView({ restaurantId }: TimeLogsEditorViewProps) {
   const { timeLogs, isLoading, unresolvedAbandonedTimeLogs, correctTimeLog } = useTimeTracking(restaurantId);
   const { staffList } = useStaffManagement(restaurantId);
+  const { period, lock, reopen } = usePayrollPeriod(restaurantId);
+  const { memberships } = useAuth();
+  const isOwner = memberships.some((membership) => membership.role === 'OWNER');
   const correctionDialog = useDisclosure();
   const [editingTimeLogId, setEditingTimeLogId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isPeriodActionPending, setIsPeriodActionPending] = useState(false);
   const toast = useToast();
 
   const staffNameById = useMemo(() => {
@@ -59,22 +82,54 @@ export function TimeLogsEditorView({ restaurantId }: TimeLogsEditorViewProps) {
       if (!editingTimeLogId) return;
       setIsSubmitting(true);
       try {
+        // DEVIATION (multiple-breaks-per-shift task, 2026-09-24): breakStartAt/breakEndAt
+        // removed — CorrectTimeLogRequestDto is now clockInAt/clockOutAt-only, see that DTO's
+        // doc comment. TODO(frontend-engineer): reintroduce break correction once a multi-break
+        // correction API shape is decided.
         await correctTimeLog(editingTimeLogId, {
           ...(values.clockInAt ? { clockInAt: values.clockInAt } : {}),
           ...(values.clockOutAt ? { clockOutAt: values.clockOutAt } : {}),
-          ...(values.breakStartAt ? { breakStartAt: values.breakStartAt } : {}),
-          ...(values.breakEndAt ? { breakEndAt: values.breakEndAt } : {}),
           reason: values.reason,
         });
         correctionDialog.close();
-      } catch {
-        toast.show('Failed to save the time log correction', 'error');
+      } catch (err) {
+        // A 409 here is the backend's documented signal (payroll-period locking,
+        // C3) that the log's payroll period is locked — surface that distinctly
+        // rather than the generic message, since it's actionable (reopen the
+        // period, or that's expected and the manager should stop trying).
+        if (err instanceof ApiError && err.status === 409) {
+          toast.show('This payroll period is locked. Reopen it before correcting this time log.', 'error');
+        } else {
+          toast.show('Failed to save the time log correction', 'error');
+        }
       } finally {
         setIsSubmitting(false);
       }
     },
     [correctTimeLog, editingTimeLogId, correctionDialog, toast],
   );
+
+  const handleLockPeriod = useCallback(async () => {
+    setIsPeriodActionPending(true);
+    try {
+      await lock();
+    } catch {
+      toast.show('Failed to lock the payroll period', 'error');
+    } finally {
+      setIsPeriodActionPending(false);
+    }
+  }, [lock, toast]);
+
+  const handleReopenPeriod = useCallback(async () => {
+    setIsPeriodActionPending(true);
+    try {
+      await reopen();
+    } catch {
+      toast.show('Failed to reopen the payroll period', 'error');
+    } finally {
+      setIsPeriodActionPending(false);
+    }
+  }, [reopen, toast]);
 
   const columns: DataTableColumn<TimeLogResponseDto>[] = useMemo(
     () => [
@@ -99,6 +154,13 @@ export function TimeLogsEditorView({ restaurantId }: TimeLogsEditorViewProps) {
 
       <Header>
         <Typography variant="h6">Time Logs</Typography>
+        <PayrollPeriodStatus
+          period={period}
+          canManage={isOwner}
+          isSubmitting={isPeriodActionPending}
+          onLock={handleLockPeriod}
+          onReopen={handleReopenPeriod}
+        />
       </Header>
 
       {isLoading ? (
@@ -109,6 +171,9 @@ export function TimeLogsEditorView({ restaurantId }: TimeLogsEditorViewProps) {
           rows={timeLogs}
           getRowKey={(timeLog) => timeLog.id}
           emptyMessage="No time logs yet."
+          virtualize
+          estimateRowHeight={TIME_LOG_ROW_ESTIMATE_HEIGHT}
+          containerHeight={TIME_LOG_TABLE_CONTAINER_HEIGHT_UNITS}
         />
       )}
 
@@ -119,8 +184,6 @@ export function TimeLogsEditorView({ restaurantId }: TimeLogsEditorViewProps) {
             ? {
                 clockInAt: new Date(editingTimeLog.clockInAt).toISOString(),
                 clockOutAt: editingTimeLog.clockOutAt ? new Date(editingTimeLog.clockOutAt).toISOString() : '',
-                breakStartAt: editingTimeLog.breakStartAt ? new Date(editingTimeLog.breakStartAt).toISOString() : '',
-                breakEndAt: editingTimeLog.breakEndAt ? new Date(editingTimeLog.breakEndAt).toISOString() : '',
               }
             : undefined
         }

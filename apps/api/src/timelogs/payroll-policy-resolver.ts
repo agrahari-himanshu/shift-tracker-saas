@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma/prisma.service';
-import { MinimalPolicy } from './payroll-adjustment.calculator';
+import { JurisdictionRule, MinimalPolicy } from './payroll-adjustment.calculator';
 
 /**
  * TDD §8.2 — Payroll policy resolution order: Restaurant overrides Company entirely (not
@@ -56,6 +56,7 @@ export class PayrollPolicyResolver {
       gracePeriodMinutes: number;
       autoDeductBreakMinutes: number;
       autoDeductBreakThresholdMinutes: number | null;
+      jurisdictionRule?: unknown;
     },
     resolvedScope: 'RESTAURANT' | 'COMPANY',
   ): ResolvedPolicySnapshot {
@@ -65,6 +66,7 @@ export class PayrollPolicyResolver {
       gracePeriodMinutes: policy.gracePeriodMinutes,
       autoDeductBreakMinutes: policy.autoDeductBreakMinutes,
       autoDeductBreakThresholdMinutes: policy.autoDeductBreakThresholdMinutes,
+      jurisdictionRule: (policy.jurisdictionRule as JurisdictionRule | null | undefined) ?? null,
       resolvedScope,
       resolvedFromId: policy.id,
     };

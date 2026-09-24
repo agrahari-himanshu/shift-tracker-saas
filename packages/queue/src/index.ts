@@ -45,3 +45,9 @@ export {
   SCHEDULE_AI_JOB_FAILED,
 } from './ai-schedule/ai-schedule.queue';
 export type { AiScheduleJobData, ScheduleAiJobCompletedPayload, ScheduleAiJobFailedPayload } from './ai-schedule/ai-schedule.queue';
+
+export { RetentionProcessor } from './retention/retention.processor';
+export { RETENTION_HANDLERS } from './retention/retention.handlers';
+export type { RetentionHandlers } from './retention/retention.handlers';
+export { RETENTION_QUEUE, RETENTION_PURGE_JOB_NAME, RETENTION_PURGE_INTERVAL_MS } from './retention/retention.queue';
+export type { RetentionJobData } from './retention/retention.queue';

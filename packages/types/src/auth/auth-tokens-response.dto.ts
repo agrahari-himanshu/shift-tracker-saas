@@ -23,9 +23,17 @@ export interface AuthRestaurantAssignmentDto {
 }
 
 /**
- * Returned from signup/login/refresh. The refresh token itself is never in this body —
- * it is set as an httpOnly cookie by the controller. Only the access token is exposed here.
- * Includes user and memberships for frontend context sync (TDD §6, frontend TDD §9).
+ * Returned from signup/login/refresh/mfa-challenge. The refresh token itself is never in this
+ * body — it is set as an httpOnly cookie by the controller. Only the access token is exposed
+ * here. Includes user and memberships for frontend context sync (TDD §6, frontend TDD §9).
+ *
+ * TDD §6.8 (MFA) — `POST /auth/login` returns this same DTO shape for both outcomes rather than
+ * a separate response type, so `packages/api-client`'s generated client has one login response
+ * shape to model: when `mfaRequired` is `true`, `accessToken`/`expiresIn`/`user`/`memberships`/
+ * `restaurantAssignments` are all absent and no refresh-token cookie is set — the caller must
+ * submit `mfaChallengeToken` (short-lived) + a TOTP/recovery code to `POST /auth/mfa/challenge`,
+ * which returns this same DTO with `mfaRequired` absent/false and the full token/session fields
+ * populated, exactly like an ordinary login/refresh response.
  *
  * Uses @Exclude() at class level with @Expose() on individual fields for safe serialization
  * by ClassSerializerInterceptor. Does not extend BaseDto to ensure decorators work properly.
@@ -33,22 +41,38 @@ export interface AuthRestaurantAssignmentDto {
 @Exclude()
 export class AuthTokensResponseDto {
   @Expose()
-  @ApiProperty()
-  accessToken!: string;
+  @ApiProperty({ required: false, description: 'Absent when mfaRequired is true.' })
+  accessToken?: string;
 
   @Expose()
-  @ApiProperty()
-  expiresIn!: number;
+  @ApiProperty({ required: false, description: 'Absent when mfaRequired is true.' })
+  expiresIn?: number;
 
   @Expose()
-  @ApiProperty({ type: Object, nullable: true })
+  @ApiProperty({ type: Object, nullable: true, required: false })
   user?: UserResponseDto | null;
 
   @Expose()
-  @ApiProperty({ type: 'array', nullable: true })
+  @ApiProperty({ type: 'array', nullable: true, required: false })
   memberships?: AuthMembershipDto[] | null;
 
   @Expose()
-  @ApiProperty({ type: 'array', nullable: true })
+  @ApiProperty({ type: 'array', nullable: true, required: false })
   restaurantAssignments?: AuthRestaurantAssignmentDto[] | null;
+
+  @Expose()
+  @ApiProperty({
+    required: false,
+    description:
+      'True when this response carries a short-lived MFA challenge token instead of session tokens (TDD §6.8). Absent/false for an ordinary login/refresh/challenge-completion response.',
+  })
+  mfaRequired?: boolean;
+
+  @Expose()
+  @ApiProperty({
+    required: false,
+    description:
+      'Present only when mfaRequired is true. Submit to POST /auth/mfa/challenge with a TOTP or recovery code to complete login.',
+  })
+  mfaChallengeToken?: string;
 }

@@ -178,6 +178,11 @@ export class BillingEventHandler implements BillingEventHandlers {
               providerInvoiceId: event.providerInvoiceId!,
               amount: new Prisma.Decimal(event.amount!),
               currency: event.currency!,
+              // BILLING_FDD §2/§14 (2026-09-24, product decision C6) — normalized tax fields,
+              // stored verbatim (null, not 0, when the adapter didn't provide one — see
+              // `NormalizedBillingEvent`'s `INVOICE_PAID` doc comment).
+              subtotalAmount: event.subtotalAmount != null ? new Prisma.Decimal(event.subtotalAmount) : null,
+              taxAmount: event.taxAmount != null ? new Prisma.Decimal(event.taxAmount) : null,
               status: 'PAID',
               // BILLING_FDD §4's Invoice model has no separate "invoice created" webhook event
               // in our 7-member NormalizedBillingEvent union to source a real `issuedAt` from —
@@ -186,7 +191,12 @@ export class BillingEventHandler implements BillingEventHandlers {
               issuedAt: paidAt,
               paidAt,
             },
-            update: { status: 'PAID', paidAt },
+            update: {
+              status: 'PAID',
+              paidAt,
+              subtotalAmount: event.subtotalAmount != null ? new Prisma.Decimal(event.subtotalAmount) : undefined,
+              taxAmount: event.taxAmount != null ? new Prisma.Decimal(event.taxAmount) : undefined,
+            },
           });
         });
         return;

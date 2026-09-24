@@ -13,6 +13,9 @@ const TENANT_SCOPED_MODELS = new Set([
   'PayrollAdjustmentPolicy',
   'RestaurantManager',
   'Invite',
+  // FDD §3 / TDD §8.3 (2026-09-24): payroll period locking, now in scope. `PayrollPeriod` is
+  // tenant-owned (companyId denormalized, §4.3) exactly like every other model in this set.
+  'PayrollPeriod',
   // BILLING_FDD §4 (Phase B0): Subscription/Invoice/PaymentMethod are always tenant-owned with
   // a required companyId — same fail-closed treatment as everything else above. BillingEvent
   // is deliberately NOT included here: its companyId is nullable until a queued job resolves

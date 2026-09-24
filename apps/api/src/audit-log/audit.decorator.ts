@@ -16,7 +16,16 @@ export interface AuditMetadata {
     | 'CompanyMembership'
     | 'RestaurantManager'
     | 'Invite'
-    | 'Subscription';
+    | 'Subscription'
+    | 'PayrollPeriod'
+    // TDD §6.8 (implements FDD §7.1) — MFA enroll/verify/disable/recovery-code-consumption.
+    // In practice these four writes are made via direct `AuditLogService.record(...)` calls
+    // from `MfaService` (see its class doc comment) rather than this `@Audit(...)` decorator —
+    // none of the four MFA endpoints' responses expose `UserMfa.id` for the decorator's
+    // `response.id` convention, and `/mfa/challenge` runs pre-session (no `req.user`). Added
+    // here anyway so `entityType: 'UserMfa'` is a recognized, typo-checked value wherever a
+    // future MFA-adjacent controller method might use the decorator directly.
+    | 'UserMfa';
   /** Fetch the id of the affected entity from the response body ('response.id' default) or a param. */
   entityIdFrom?: 'response' | 'param';
   entityIdParam?: string;

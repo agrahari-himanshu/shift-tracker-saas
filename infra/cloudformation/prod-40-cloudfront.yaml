@@ -1,0 +1,283 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  CloudFront distributions in front of the three static-site S3 buckets
+  (infra/cloudformation/03-static-sites.yaml's WebAdminBucket/WebPlatformBucket/
+  WebKioskBucket), using Origin Access Control so the buckets no longer need to be
+  public-read. SPA-style rewrite: 403/404 → /index.html with a 200, so client-side
+  routing works on refresh/deep-link. Part of the prod-* tier — the existing
+  03-static-sites.yaml's bucket-policy resources are untouched by this template (its
+  outputs also have no Export blocks to import from), but each *BucketOacPolicy
+  resource below sets a full replacement bucket policy — deploying this stack against
+  the same bucket names supersedes the minimal-cost tier's PublicReadGetObject policy
+  with an OAC-scoped, CloudFront-only one, which is exactly the "no longer public-read"
+  requirement, without editing 03-static-sites.yaml itself. Bucket names default to
+  03-static-sites.yaml's own defaults; override if that stack was deployed with custom
+  --parameter-overrides.
+
+Parameters:
+  WebAdminBucketName:
+    Type: String
+    Default: shift-tracker-web-admin
+  WebPlatformBucketName:
+    Type: String
+    Default: shift-tracker-web-platform
+  WebKioskBucketName:
+    Type: String
+    Default: shift-tracker-web-kiosk
+  WebAdminCertificateArn:
+    Type: String
+    Description: ACM certificate ARN (us-east-1, required for CloudFront) for the web-admin domain. Leave default CloudFront domain if blank.
+    Default: ''
+  WebPlatformCertificateArn:
+    Type: String
+    Default: ''
+  WebKioskCertificateArn:
+    Type: String
+    Default: ''
+
+Conditions:
+  HasWebAdminCert: !Not [!Equals [!Ref WebAdminCertificateArn, '']]
+  HasWebPlatformCert: !Not [!Equals [!Ref WebPlatformCertificateArn, '']]
+  HasWebKioskCert: !Not [!Equals [!Ref WebKioskCertificateArn, '']]
+
+Resources:
+  # --- Origin Access Control (shared — OAC is not bucket-specific) ---
+  OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: shift-tracker-prod-oac
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # --- Cache policy tuned for static SPA assets (long TTL, no cookies/query-string vary) ---
+  StaticAssetsCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: shift-tracker-prod-static-assets
+        DefaultTTL: 86400
+        MaxTTL: 31536000
+        MinTTL: 1
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingBrotli: true
+          EnableAcceptEncodingGzip: true
+          CookiesConfig:
+            CookieBehavior: none
+          HeadersConfig:
+            HeaderBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+
+  # --- web-admin ---
+  WebAdminDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        Aliases: !If
+          - HasWebAdminCert
+          - - 'admin.shift-tracker.example.com'
+          - !Ref AWS::NoValue
+        ViewerCertificate: !If
+          - HasWebAdminCert
+          - AcmCertificateArn: !Ref WebAdminCertificateArn
+            SslSupportMethod: sni-only
+          - !Ref AWS::NoValue
+        Origins:
+          - Id: WebAdminS3Origin
+            DomainName:
+              Fn::Sub:
+                - '${BucketName}.s3.${AWS::Region}.amazonaws.com'
+                - BucketName:
+                    !Ref WebAdminBucketName
+            OriginAccessControlId: !Ref OriginAccessControl
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: WebAdminS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: !Ref StaticAssetsCachePolicy
+          Compress: true
+        CustomErrorResponses:
+          - ErrorCode: 403
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+
+  WebAdminBucketOacPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        !Ref WebAdminBucketName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipalReadOnly
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource:
+              Fn::Sub:
+                - 'arn:aws:s3:::${BucketName}/*'
+                - BucketName:
+                    !Ref WebAdminBucketName
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebAdminDistribution}'
+
+  # --- web-platform ---
+  WebPlatformDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        Aliases: !If
+          - HasWebPlatformCert
+          - - 'platform.shift-tracker.example.com'
+          - !Ref AWS::NoValue
+        ViewerCertificate: !If
+          - HasWebPlatformCert
+          - AcmCertificateArn: !Ref WebPlatformCertificateArn
+            SslSupportMethod: sni-only
+          - !Ref AWS::NoValue
+        Origins:
+          - Id: WebPlatformS3Origin
+            DomainName:
+              Fn::Sub:
+                - '${BucketName}.s3.${AWS::Region}.amazonaws.com'
+                - BucketName:
+                    !Ref WebPlatformBucketName
+            OriginAccessControlId: !Ref OriginAccessControl
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: WebPlatformS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: !Ref StaticAssetsCachePolicy
+          Compress: true
+        CustomErrorResponses:
+          - ErrorCode: 403
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+
+  WebPlatformBucketOacPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        !Ref WebPlatformBucketName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipalReadOnly
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource:
+              Fn::Sub:
+                - 'arn:aws:s3:::${BucketName}/*'
+                - BucketName:
+                    !Ref WebPlatformBucketName
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebPlatformDistribution}'
+
+  # --- web-kiosk ---
+  WebKioskDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        Aliases: !If
+          - HasWebKioskCert
+          - - 'kiosk.shift-tracker.example.com'
+          - !Ref AWS::NoValue
+        ViewerCertificate: !If
+          - HasWebKioskCert
+          - AcmCertificateArn: !Ref WebKioskCertificateArn
+            SslSupportMethod: sni-only
+          - !Ref AWS::NoValue
+        Origins:
+          - Id: WebKioskS3Origin
+            DomainName:
+              Fn::Sub:
+                - '${BucketName}.s3.${AWS::Region}.amazonaws.com'
+                - BucketName:
+                    !Ref WebKioskBucketName
+            OriginAccessControlId: !Ref OriginAccessControl
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: WebKioskS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: !Ref StaticAssetsCachePolicy
+          Compress: true
+        CustomErrorResponses:
+          - ErrorCode: 403
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+
+  WebKioskBucketOacPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        !Ref WebKioskBucketName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipalReadOnly
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource:
+              Fn::Sub:
+                - 'arn:aws:s3:::${BucketName}/*'
+                - BucketName:
+                    !Ref WebKioskBucketName
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebKioskDistribution}'
+
+Outputs:
+  WebAdminDistributionId:
+    Value: !Ref WebAdminDistribution
+    Export:
+      Name: !Sub '${AWS::StackName}-WebAdminDistributionId'
+  WebAdminDistributionDomainName:
+    Value: !GetAtt WebAdminDistribution.DomainName
+  WebPlatformDistributionId:
+    Value: !Ref WebPlatformDistribution
+    Export:
+      Name: !Sub '${AWS::StackName}-WebPlatformDistributionId'
+  WebPlatformDistributionDomainName:
+    Value: !GetAtt WebPlatformDistribution.DomainName
+  WebKioskDistributionId:
+    Value: !Ref WebKioskDistribution
+    Export:
+      Name: !Sub '${AWS::StackName}-WebKioskDistributionId'
+  WebKioskDistributionDomainName:
+    Value: !GetAtt WebKioskDistribution.DomainName
+  Note:
+    Value: >-
+      Deploying this stack replaces each bucket's policy (S3 buckets have exactly one
+      policy document; CloudFormation resources don't merge statements across stacks)
+      with the OAC-scoped, CloudFront-only version below — the minimal-cost tier's
+      direct S3-website-hosting URLs (03-static-sites.yaml's WebsiteURL outputs) stop
+      serving once this stack is deployed against the same bucket names. That is
+      expected when cutting over to the prod-* tier; re-deploying 03-static-sites.yaml
+      afterward would revert to public-read.

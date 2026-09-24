@@ -26,6 +26,14 @@ interface StripeWebhookObjectShape {
   currency?: string;
   status_transitions?: { paid_at: number };
   trial_end?: number;
+  // BILLING_FDD §2/§14 (2026-09-24, product decision C6) — populated on the real Stripe
+  // `Invoice` object once Stripe Tax is enabled on the Checkout Session that created the
+  // subscription (`createCheckoutSession`'s `automatic_tax` below). `subtotal`/`total` are
+  // Stripe's own pre-tax/post-tax amounts (minor units, same as `amount_paid`); `tax` is the
+  // computed tax total. All optional: a Stripe account/invoice with tax collection disabled
+  // simply omits them, which this adapter passes through as `undefined`, not `0`.
+  subtotal?: number;
+  tax?: number | null;
   // Phase B2 — `subscription_data.metadata` set by `createCheckoutSession` below propagates
   // onto the real `customer.subscription.created` webhook object as this field.
   metadata?: Record<string, string>;
@@ -106,6 +114,14 @@ export class StripeAdapter implements PaymentProviderAdapter {
         metadata: { companyId: company.id, planId: plan.id },
       },
       metadata: { companyId: company.id, planId: plan.id },
+      // BILLING_FDD §2/§14 (2026-09-24, product decision C6) — Stripe's native tax engine.
+      // `automatic_tax` requires Checkout to collect the customer's billing address (Stripe
+      // computes jurisdiction from it), which the Checkout Session already does by default when
+      // this is enabled — no separate address-collection wiring needed here. `BillingService`
+      // stays tax-engine-agnostic (§5's adapter precedent): the resulting tax amounts are read
+      // back off the real Stripe `Invoice` object in `parseWebhookEvent`'s `invoice.paid` case
+      // below, never computed here.
+      automatic_tax: { enabled: true },
     });
 
     if (!session.url) {
@@ -236,6 +252,12 @@ export class StripeAdapter implements PaymentProviderAdapter {
           amount: obj.amount_paid! / 100,
           currency: obj.currency!,
           paidAt: new Date(obj.status_transitions!.paid_at * 1000),
+          // BILLING_FDD §2/§14 (2026-09-24, product decision C6) — present only when Stripe Tax
+          // actually computed a value on this invoice (see `StripeWebhookObjectShape.tax`'s doc
+          // comment); `obj.tax == null` (undefined or Stripe's own explicit `null`) stays
+          // `undefined` here rather than being read as `0`.
+          subtotalAmount: obj.subtotal != null ? obj.subtotal / 100 : undefined,
+          taxAmount: obj.tax != null ? obj.tax / 100 : undefined,
         };
       case 'invoice.payment_failed':
         return {

@@ -106,7 +106,14 @@ export class AuditLogInterceptor implements NestInterceptor {
     const delegate = (this.prisma as unknown as Record<string, { findUnique: (args: unknown) => Promise<unknown> }>)[
       metadata.captureBeforeModel
     ];
-    const row = await delegate.findUnique({ where: { id } });
+    // TDD §8.3's 2026-09-24 revision note: for `timeLog`, the pre-write snapshot must also
+    // capture the prior `Break` rows (a correction's `breaks` field fully replaces them), so
+    // `metadata.before` stays a complete "recoverable original state," not just the TimeLog's
+    // own scalar columns.
+    const row = await delegate.findUnique({
+      where: { id },
+      ...(metadata.captureBeforeModel === 'timeLog' ? { include: { breaks: true } } : {}),
+    });
     return (row as Record<string, unknown> | null) ?? undefined;
   }
 
@@ -124,7 +131,7 @@ export class AuditLogInterceptor implements NestInterceptor {
   private redactBody(body: unknown): unknown {
     if (!body || typeof body !== 'object') return body;
     const clone: Record<string, unknown> = { ...(body as Record<string, unknown>) };
-    for (const key of ['password', 'newPassword', 'pin', 'token', 'code']) {
+    for (const key of ['password', 'newPassword', 'pin', 'token', 'code', 'mfaChallengeToken']) {
       if (key in clone) clone[key] = '[redacted]';
     }
     return clone;

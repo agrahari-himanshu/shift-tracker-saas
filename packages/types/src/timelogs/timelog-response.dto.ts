@@ -1,6 +1,7 @@
-import { Exclude, Expose } from 'class-transformer';
+import { Exclude, Expose, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseDto } from '../common/base.dto';
+import { BreakResponseDto } from './break-response.dto';
 
 /**
  * TDD §3/§8/§13 — TimeLog response. `adjustmentPolicySnapshot` is the resolved policy verbatim
@@ -36,12 +37,9 @@ export class TimeLogResponseDto extends BaseDto {
   clockOutAt!: Date | null;
 
   @Expose()
-  @ApiProperty({ nullable: true })
-  breakStartAt!: Date | null;
-
-  @Expose()
-  @ApiProperty({ nullable: true })
-  breakEndAt!: Date | null;
+  @Type(() => BreakResponseDto)
+  @ApiProperty({ type: () => BreakResponseDto, isArray: true })
+  breaks!: BreakResponseDto[];
 
   @Expose()
   @ApiProperty({ nullable: true })

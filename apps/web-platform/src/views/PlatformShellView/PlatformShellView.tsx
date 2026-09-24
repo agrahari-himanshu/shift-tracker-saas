@@ -23,6 +23,14 @@ export function PlatformShellView({ children }: PlatformShellViewProps) {
     () => [
       { key: 'companies', label: 'Companies', href: '/', isActive: location.pathname === '/' },
       { key: 'audit-log', label: 'Audit Log', href: '/audit-log', isActive: location.pathname === '/audit-log' },
+      // Account security (MFA, TDD §6.8) — access-symmetry (FDD §7.4) means
+      // it needs to be as discoverable as any other nav item.
+      {
+        key: 'security',
+        label: 'Security',
+        href: '/account/security',
+        isActive: location.pathname === '/account/security',
+      },
     ],
     [location.pathname],
   );

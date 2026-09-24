@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  ElastiCache Redis for the prod-* tier (docs/INFRASTRUCTURE_FDD.md §3): primary +
+  replica, no cluster mode, private subnets. Cache/queue/pub-sub only (core FDD §8.3) —
+  nothing durable lives only in Redis, so this deliberately carries no backup
+  requirement, unlike prod-20-rds.yaml. Depends on prod-10-network.yaml.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Description: Stack name of the deployed prod-10-network.yaml stack.
+  CacheNodeType:
+    Type: String
+    Default: cache.t3.micro
+  EngineVersion:
+    Type: String
+    Default: '7.1'
+
+Resources:
+  CacheSubnetGroup:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Private subnets for Shift Tracker prod ElastiCache
+      SubnetIds:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetAId'
+        - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetBId'
+
+  ReplicationGroup:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      ReplicationGroupId: shift-tracker-prod-redis
+      ReplicationGroupDescription: Shift Tracker prod Redis — primary + replica, no cluster mode
+      Engine: redis
+      EngineVersion: !Ref EngineVersion
+      CacheNodeType: !Ref CacheNodeType
+      NumCacheClusters: 2
+      AutomaticFailoverEnabled: true
+      MultiAZEnabled: true
+      CacheSubnetGroupName: !Ref CacheSubnetGroup
+      SecurityGroupIds:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-ElastiCacheSecurityGroupId'
+      # No snapshot/backup config — cache/queue/pub-sub only, no durability requirement
+      # (docs/INFRASTRUCTURE_FDD.md §3), unlike RDS's 7-day snapshot retention.
+      SnapshotRetentionLimit: 0
+      AtRestEncryptionEnabled: true
+      TransitEncryptionEnabled: false
+      Tags:
+        - Key: Name
+          Value: shift-tracker-prod-redis
+
+Outputs:
+  PrimaryEndPointAddress:
+    Value: !GetAtt ReplicationGroup.PrimaryEndPoint.Address
+    Export:
+      Name: !Sub '${AWS::StackName}-PrimaryEndPointAddress'
+  PrimaryEndPointPort:
+    Value: !GetAtt ReplicationGroup.PrimaryEndPoint.Port
+    Export:
+      Name: !Sub '${AWS::StackName}-PrimaryEndPointPort'

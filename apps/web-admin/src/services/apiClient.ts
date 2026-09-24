@@ -36,7 +36,10 @@ const refreshClient = new ApiClient({ baseUrl: apiBaseUrl, getAuthToken });
 export const attemptSessionRefresh = async (): Promise<AuthTokensResponseDto | null> => {
   try {
     const response = await refreshClient.post<AuthTokensResponseDto>('/auth/refresh');
-    setAccessToken(response.accessToken);
+    // `accessToken` is optional on `AuthTokensResponseDto` since TDD §6.8 added the
+    // `mfaRequired` dual-outcome shape, but `/auth/refresh` never carries an MFA
+    // challenge — it's always the full-session outcome when this call succeeds.
+    setAccessToken(response.accessToken ?? null);
     return response;
   } catch {
     setAccessToken(null);

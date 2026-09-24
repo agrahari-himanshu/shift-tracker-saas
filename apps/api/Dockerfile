@@ -66,4 +66,17 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
 EXPOSE 3000
 
 ENTRYPOINT ["/usr/bin/dumb-init", "--"]
+
+# Default target: the HTTP (`web`) process. Same image also runs as a dedicated worker
+# process (INFRASTRUCTURE_FDD §12 / TDD §16, 2026-09-24 revision note) by overriding the
+# command at deploy time — no separate image/build needed:
+#
+#   docker run -e WORKER_MODE=worker <image> node apps/api/dist/apps/api/src/worker.main.js
+#
+# The future ECS worker-service compute template (not built here) is expected to set
+# `WORKER_MODE=worker` and override CMD this way; it must not also disable the container's
+# HEALTHCHECK above, since that check hits an HTTP `/health` route the worker process never
+# opens — the worker service's own ECS task definition should use a process-liveness check
+# instead (e.g. a container-level `HEALTHCHECK NONE` override or an ECS-native check), not
+# this Dockerfile's HTTP one.
 CMD ["node", "apps/api/dist/apps/api/src/main.js"]

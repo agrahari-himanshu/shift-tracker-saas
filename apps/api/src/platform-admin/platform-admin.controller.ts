@@ -8,6 +8,8 @@ import {
   PaginatedPlatformCompaniesResponseDto,
   PlatformCompanyResponseDto,
   UpdatePaymentProviderDto,
+  SetEnterpriseSubscriptionRequestDto,
+  EnterpriseSubscriptionResponseDto,
 } from '@shift-tracker/types';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PlatformAdminGuard } from './platform-admin.guard';
@@ -57,6 +59,25 @@ export class PlatformAdminController {
   ): Promise<PlatformCompanyResponseDto> {
     const company = await this.platformAdminService.updatePaymentProvider(id, body.paymentProvider);
     return plainToInstance(PlatformCompanyResponseDto, company, { excludeExtraneousValues: true });
+  }
+
+  /**
+   * `POST /platform/companies/:id/enterprise-subscription` — BILLING_FDD §2/§14 (2026-09-24
+   * revision, product decision C6). Platform-Admin-only path to attach/update a negotiated
+   * Enterprise price for a company via a manually-managed `Subscription` with no live
+   * `PaymentProviderAdapter`/webhook link. Audited: this is a manual override of the normal
+   * billing flow with a real human actor (the platform admin), the same precedent already set
+   * by `updatePaymentProvider`/`company.payment_provider_updated` above — never left unaudited
+   * just because it mutates `Subscription` instead of `Company`.
+   */
+  @Post(':id/enterprise-subscription')
+  @Audit({ action: 'company.enterprise_subscription_set', entityType: 'Subscription', entityIdFrom: 'response' })
+  async setEnterpriseSubscription(
+    @Param('id') id: string,
+    @Body() body: SetEnterpriseSubscriptionRequestDto,
+  ): Promise<EnterpriseSubscriptionResponseDto> {
+    const subscription = await this.platformAdminService.setEnterpriseSubscription(id, body.negotiatedPriceAmount);
+    return plainToInstance(EnterpriseSubscriptionResponseDto, subscription, { excludeExtraneousValues: true });
   }
 }
 
