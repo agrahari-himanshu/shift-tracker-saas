@@ -34,6 +34,8 @@ interface AdapterHarness {
   alreadyCanceledCancelStub: () => Record<string, unknown>;
   /** Stub satisfying whichever methods an upgrade `changePlan` call needs. */
   upgradeChangePlanStub: () => Record<string, unknown>;
+  /** Stub satisfying whichever methods a yearly-interval downgrade `changePlan` call needs. */
+  yearlyDowngradeChangePlanStub: () => Record<string, unknown>;
   /** Configures `stub` (already built) so `verifyWebhookSignature` returns `valid`. */
   signatureHeaders: Record<string, string>;
   primeSignatureResult: (stub: Record<string, unknown>, valid: boolean) => void;
@@ -73,6 +75,30 @@ const upgradedPlan: AdapterPlanInput = {
   trialDays: 14,
 };
 
+// BILLING_FDD §14 (2026-09-24 revision, product decision C6) — "mid-year downgrade on a yearly
+// billing interval" edge case. `currentYearlyPlan` (annual, higher price) -> `downgradedYearlyPlan`
+// (annual, lower price) is a downgrade, but on a YEARLY interval — both adapters must apply it
+// immediately (not deferred a full year away), unlike a plain monthly-interval downgrade.
+const currentYearlyPlan: AdapterPlanInput = {
+  id: 'plan-pro-yearly',
+  key: 'PRO',
+  name: 'Pro (Yearly)',
+  priceAmount: '490.00',
+  currency: 'usd',
+  billingInterval: 'YEARLY',
+  trialDays: 0,
+};
+
+const downgradedYearlyPlan: AdapterPlanInput = {
+  id: 'plan-free-yearly',
+  key: 'FREE',
+  name: 'Free',
+  priceAmount: '0.00',
+  currency: 'usd',
+  billingInterval: 'YEARLY',
+  trialDays: 0,
+};
+
 const harnesses: AdapterHarness[] = [
   {
     name: 'StripeAdapter',
@@ -101,6 +127,15 @@ const harnesses: AdapterHarness[] = [
       },
     }),
     upgradeChangePlanStub: () => ({
+      subscriptions: {
+        retrieve: jest.fn().mockResolvedValue({ items: { data: [{ id: 'si_1' }] } }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      prices: { create: jest.fn().mockResolvedValue({ id: 'price_1' }) },
+    }),
+    // Stripe prorates every plan change immediately regardless of direction/interval
+    // (`proration_behavior: 'always_invoice'`) — the same stub as the upgrade case.
+    yearlyDowngradeChangePlanStub: () => ({
       subscriptions: {
         retrieve: jest.fn().mockResolvedValue({ items: { data: [{ id: 'si_1' }] } }),
         update: jest.fn().mockResolvedValue({}),
@@ -146,6 +181,12 @@ const harnesses: AdapterHarness[] = [
     }),
     upgradeChangePlanStub: () => ({
       plans: { create: jest.fn().mockResolvedValue({ id: 'plan_rzp_2' }) },
+      subscriptions: { update: jest.fn().mockResolvedValue({ current_end: 1700100000 }) },
+    }),
+    // BILLING_FDD §14's yearly-downgrade case: RazorpayAdapter must apply this `'now'`
+    // (immediate), same as an upgrade — never deferred a full year to `cycle_end`.
+    yearlyDowngradeChangePlanStub: () => ({
+      plans: { create: jest.fn().mockResolvedValue({ id: 'plan_rzp_3' }) },
       subscriptions: { update: jest.fn().mockResolvedValue({ current_end: 1700100000 }) },
     }),
     signatureHeaders: { 'x-razorpay-signature': 'sig' },
@@ -195,6 +236,16 @@ describe.each(harnesses)('PaymentProviderAdapter contract ($name) — BILLING_FD
 
     const before = Date.now();
     const result = await adapter.changePlan('sub_123', currentPlan, upgradedPlan);
+
+    expect(result.effectiveAt).toBeInstanceOf(Date);
+    expect(result.effectiveAt.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('changePlan (yearly-interval downgrade) returns { effectiveAt: Date } effective immediately, identically across providers — BILLING_FDD §14, product decision C6', async () => {
+    const adapter = harness.buildAdapter(harness.yearlyDowngradeChangePlanStub());
+
+    const before = Date.now();
+    const result = await adapter.changePlan('sub_123', currentYearlyPlan, downgradedYearlyPlan);
 
     expect(result.effectiveAt).toBeInstanceOf(Date);
     expect(result.effectiveAt.getTime()).toBeGreaterThanOrEqual(before);

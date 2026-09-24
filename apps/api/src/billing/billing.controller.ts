@@ -104,6 +104,8 @@ export class BillingController {
         items: result.items.map((invoice) => ({
           ...invoice,
           amount: invoice.amount.toString(),
+          subtotalAmount: invoice.subtotalAmount != null ? invoice.subtotalAmount.toString() : null,
+          taxAmount: invoice.taxAmount != null ? invoice.taxAmount.toString() : null,
         })),
       },
       { excludeExtraneousValues: true },

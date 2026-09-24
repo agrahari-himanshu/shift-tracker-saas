@@ -16,6 +16,20 @@ export class InvoiceResponseDto {
   @ApiProperty()
   amount!: string;
 
+  /**
+   * BILLING_FDD §2/§14 (2026-09-24, product decision C6) — normalized tax breakdown, `null`
+   * when the provider's tax engine didn't compute one for this invoice (e.g. Razorpay, which
+   * has no native automatic tax engine on its Subscriptions API — see `RazorpayAdapter`'s doc
+   * comment) rather than a synthesized `0`.
+   */
+  @Expose()
+  @ApiProperty({ nullable: true })
+  subtotalAmount!: string | null;
+
+  @Expose()
+  @ApiProperty({ nullable: true })
+  taxAmount!: string | null;
+
   @Expose()
   @ApiProperty()
   currency!: string;

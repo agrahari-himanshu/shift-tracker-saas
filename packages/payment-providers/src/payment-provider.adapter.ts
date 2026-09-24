@@ -82,6 +82,15 @@ export type NormalizedBillingEvent =
       amount: number;
       currency: string;
       paidAt: Date;
+      // BILLING_FDD §2/§14 (2026-09-24 revision, product decision C6) — normalized tax fields,
+      // sourced from each provider's own native tax engine (§5's adapter precedent: absorb
+      // provider-specific behavior inside the adapter, never in `BillingService`/the handler).
+      // `undefined` on both means "no tax breakdown available for this invoice" (the provider's
+      // tax engine wasn't invoked, or doesn't exist — see `RazorpayAdapter`'s doc comment for the
+      // documented gap), never a synthesized 0 — a real $0 tax charge and "unknown" are different
+      // states (FDD §1/§6's "one real value per record, never hidden").
+      subtotalAmount?: number;
+      taxAmount?: number;
     })
   | (NormalizedBillingEventBase & {
       type: 'INVOICE_PAYMENT_FAILED';

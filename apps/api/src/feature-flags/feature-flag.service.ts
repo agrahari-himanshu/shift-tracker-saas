@@ -56,6 +56,24 @@ export class FeatureFlagService {
     });
   }
 
+  /**
+   * BILLING_FDD §14 (2026-09-24, product decision C6) — the plan-tiered AI-generation quota,
+   * resolved through the exact same `PlanContextResolver` chain every other entitlement check in
+   * this codebase goes through (never a second resolution mechanism). Returns `null` for
+   * "unlimited" — either because the company has no active plan context at all
+   * (`hasActivePlan: false`, pre-billing/`NoopPlanContextResolver`) or because the active plan's
+   * `limits.aiGenerationsPerMonth` itself is unset (e.g. ENTERPRISE) — collapsing either of those
+   * into a numeric sentinel would violate the same "don't collapse absence into a number"
+   * discipline this module already applies to `hasActivePlan`/`featureKeys`. This is additive to
+   * (never a replacement for) the flat, plan-independent `throttle:ai-generate` abuse safety net
+   * (TDD §12) — a caller enforces both, not one instead of the other.
+   */
+  async getAiGenerationMonthlyLimit(companyId: string): Promise<number | null> {
+    const plan = await this.planContext.getActivePlanContext(companyId);
+    if (!plan.hasActivePlan) return null;
+    return plan.limits.aiGenerationsPerMonth ?? null;
+  }
+
   /** TDD §7.2 — the ONLY write path for CompanyFeatureFlag (FDD §5). */
   async setOverride(companyId: string, key: string, enabled: boolean, updatedByUserId: string) {
     // Validate the feature key exists in the catalog before writing an override for it.

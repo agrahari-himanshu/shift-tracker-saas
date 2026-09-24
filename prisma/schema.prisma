@@ -513,6 +513,13 @@ model Plan {
   trialDays             Int             @default(0) // 0 = none; paid tiers default 14 at seed time
   maxRestaurants        Int? // null = unlimited
   maxStaffPerRestaurant Int? // null = unlimited
+  // BILLING_FDD §14 (2026-09-24 revision, product decision C6) — plan-tiered AI-generation
+  // quota, resolved through the same override → active Plan → catalog-default chain §8 already
+  // establishes for featureKeys (FeatureFlagService.getAiGenerationMonthlyLimit). null = no
+  // plan-tiered cap (the flat, plan-independent TDD §12 `throttle:ai-generate` safety-net rate
+  // limit still applies regardless — this is an additional, billing-driven entitlement layered
+  // on top of it, not a replacement).
+  aiGenerationsPerMonth Int?
   featureKeys           String[] // references Feature.key (feature-flags module)
   isActive              Boolean         @default(true)
   createdAt             DateTime        @default(now())
@@ -549,6 +556,18 @@ model Subscription {
   currentPeriodEnd       DateTime
   trialEndsAt            DateTime?
   cancelAtPeriodEnd      Boolean            @default(false)
+  // BILLING_FDD §2/§14 (2026-09-24 revision, product decision C6) — Enterprise custom/negotiated
+  // pricing. Set only on a manually-managed `ENTERPRISE` Subscription created directly by a
+  // Platform Admin (`PlatformAdminService.setEnterpriseSubscription`), never derived/synced from
+  // any `PaymentProviderAdapter` call. `provider` stays non-null (§4's original decision:
+  // populated from `Company.paymentProvider`, a real, already-known value — not a fake provider
+  // link), while `providerCustomerId`/`providerSubscriptionId` stay null, the same "no real
+  // provider reference, don't fake one" signal §7's nullable-ids precedent already established;
+  // `BillingService.requireProviderSubscriptionId` already fails closed (409) against
+  // `changePlan`/`cancelSubscription` for exactly this null-id case, so a manual subscription is
+  // automatically protected from an accidental live-provider mutation with no extra guard code.
+  // null on every non-Enterprise-manual Subscription — the real price is `plan.priceAmount`.
+  negotiatedPriceAmount  Decimal?           @db.Decimal(10, 2)
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 
@@ -573,6 +592,17 @@ model Invoice {
   providerInvoiceId String
   amount            Decimal         @db.Decimal(10, 2)
   currency          String
+  // BILLING_FDD §2/§14 (2026-09-24 revision, product decision C6) — normalized tax fields from
+  // each provider's own native tax engine (Stripe Tax; Razorpay has no equivalent automatic
+  // multi-jurisdiction tax engine on its Subscriptions API — see `RazorpayAdapter`'s doc comment
+  // for the documented capability gap). Both nullable: null means "no tax breakdown available for
+  // this invoice" (provider didn't compute/return one), never a synthesized 0 — a real $0 tax
+  // amount and "we don't know" are different states, same "one real value per record, never
+  // hidden" principle (FDD §1/§6) as everywhere else in this schema. `amount` (above) remains the
+  // total charged, unchanged — `subtotalAmount`/`taxAmount` are additive detail, not a
+  // redefinition of the existing field.
+  subtotalAmount    Decimal?        @db.Decimal(10, 2)
+  taxAmount         Decimal?        @db.Decimal(10, 2)
   status            InvoiceStatus
   issuedAt          DateTime
   paidAt            DateTime?

@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { PaymentProvider } from '@prisma/client';
+import { Prisma, PlanKey, SubscriptionStatus, type PaymentProvider } from '@prisma/client';
 import { PlatformPrismaService } from './platform-prisma.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { runWithTenantContext } from '../common/tenant/tenant-context';
@@ -146,6 +146,76 @@ export class PlatformAdminService {
     return {
       ...updated,
       ownerEmail: updated.owner.email,
+    };
+  }
+
+  /**
+   * BILLING_FDD §2/§14 (2026-09-24 revision, product decision C6) — "Enterprise custom/
+   * negotiated pricing." Creates or updates a manually-managed `ENTERPRISE` `Subscription` for
+   * this company with a negotiated price, entirely outside `PaymentProviderAdapter`/webhooks
+   * (§2's revision note): `provider` is set to the company's real, already-known
+   * `Company.paymentProvider` (§4's original non-null decision for that field — this is not a
+   * fake value, it's genuinely which provider this company is configured on), while
+   * `providerCustomerId`/`providerSubscriptionId` stay `null` — the same "no real provider
+   * reference, don't fake one" signal §7's nullable-ids precedent already established.
+   * `BillingService.requireProviderSubscriptionId` (used by `changePlan`/`cancelSubscription`)
+   * already fails closed (409) against a null `providerSubscriptionId`, so this manual
+   * subscription is automatically protected from an accidental live-provider mutation with no
+   * extra guard code needed here — the existing "every Subscription has a provider link"
+   * assumption in that guard was checked and found to already fail safe, not silently break.
+   *
+   * If the company already has a live `Subscription` (TRIALING/ACTIVE/PAST_DUE), that row is
+   * updated in place rather than a second one created — the partial unique index (§4) allows at
+   * most one live `Subscription` per company, and switching a company onto negotiated Enterprise
+   * pricing is a replacement of its current plan, not an addition.
+   *
+   * `currentPeriodEnd` (now + 1 year) is a real, manually-agreed annual term for this manually-
+   * managed subscription — not a synthesized placeholder standing in for a value that isn't real
+   * yet; a Platform Admin can update it again via a future call to this same endpoint if the
+   * negotiated term changes.
+   *
+   * Read via `PrismaService`/`runWithTenantContext`, not `platformPrisma` — same reasoning as
+   * `updatePaymentProvider`'s own `Subscription` read above: this is a single already-known
+   * `companyId`, never a cross-tenant scan, and `Subscription` carries a real RLS policy
+   * `platformPrisma`'s non-BYPASSRLS role is not exempt from.
+   */
+  async setEnterpriseSubscription(companyId: string, negotiatedPriceAmount: string) {
+    const company = await this.platformPrisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw new NotFoundException();
+
+    const enterprisePlan = await this.platformPrisma.plan.findUniqueOrThrow({ where: { key: PlanKey.ENTERPRISE } });
+
+    const subscription = await runWithTenantContext({ companyId }, async () => {
+      const existingLive = await this.prisma.subscription.findFirst({
+        where: { companyId, status: { in: [...LIVE_SUBSCRIPTION_STATUSES] } },
+      });
+
+      const data = {
+        companyId,
+        planId: enterprisePlan.id,
+        provider: company.paymentProvider,
+        providerCustomerId: null,
+        providerSubscriptionId: null,
+        negotiatedPriceAmount: new Prisma.Decimal(negotiatedPriceAmount),
+        status: SubscriptionStatus.ACTIVE,
+        currentPeriodStart: new Date(),
+        currentPeriodEnd: new Date(new Date().setFullYear(new Date().getFullYear() + 1)),
+        trialEndsAt: null,
+        cancelAtPeriodEnd: false,
+      };
+
+      if (existingLive) {
+        return await this.prisma.subscription.update({ where: { id: existingLive.id }, data });
+      }
+      return await this.prisma.subscription.create({ data });
+    });
+
+    return {
+      id: subscription.id,
+      companyId: subscription.companyId,
+      status: subscription.status,
+      negotiatedPriceAmount: subscription.negotiatedPriceAmount!.toString(),
+      currency: enterprisePlan.currency,
     };
   }
 

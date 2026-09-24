@@ -13,6 +13,8 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles, CurrentUser, AuthenticatedUser } from '@shift-tracker/decorators';
 import { RequiresFeature } from '../feature-flags/requires-feature.decorator';
 import { FeatureFlagGuard } from '../feature-flags/feature-flag.guard';
+import { FeatureFlagService } from '../feature-flags/feature-flag.service';
+import { PaymentRequiredException } from '../feature-flags/payment-required.exception';
 import { Audit } from '../audit-log/audit.decorator';
 import { AuditLogInterceptor } from '../audit-log/audit-log.interceptor';
 import { AuthorizationService } from '../auth/authorization.service';
@@ -45,7 +47,35 @@ export class SchedulesAiController {
     private readonly restaurantsService: RestaurantsService,
     private readonly authorizationService: AuthorizationService,
     private readonly rateLimiter: RateLimiterService,
+    private readonly featureFlagService: FeatureFlagService,
   ) {}
+
+  /**
+   * BILLING_FDD §14 (2026-09-24, product decision C6) — plan-tiered quota, additive to (never
+   * replacing) the flat `throttle:ai-generate` abuse safety net below. `null` limit means
+   * unlimited for this company (`FeatureFlagService.getAiGenerationMonthlyLimit`'s doc comment).
+   * Uses the same Redis-backed counter primitive as the abuse limiter
+   * (`RateLimiterService`/`RateLimitCacheService`) but under its own key/window — a plan quota
+   * and an abuse safety net are different entitlement concerns (402 vs. 429) and must not share
+   * a counter. `isExceeded` (peek, non-incrementing) gates the request; the counter is only
+   * incremented once the request is actually accepted, via `recordOccurrence` at the end of
+   * `generate`. A 30-day rolling window is a documented approximation of "per calendar month",
+   * the same "fixes the key pattern but not a load-bearing exact boundary" posture TDD §12
+   * already takes for `throttle:ai-generate`'s own 10/24h default.
+   */
+  private static readonly AI_QUOTA_WINDOW_SECONDS = 30 * 24 * 60 * 60;
+
+  private async assertWithinPlanQuota(companyId: string): Promise<number | null> {
+    const monthlyLimit = await this.featureFlagService.getAiGenerationMonthlyLimit(companyId);
+    if (monthlyLimit === null) return null;
+    const exceeded = await this.rateLimiter.isExceeded('ai-generate-quota', companyId, monthlyLimit);
+    if (exceeded) {
+      throw new PaymentRequiredException(
+        `This company's plan allows ${monthlyLimit} AI schedule generations per month, and that limit has been reached.`,
+      );
+    }
+    return monthlyLimit;
+  }
 
   private async assertManagerAccessToRestaurant(user: AuthenticatedUser, restaurantId: string) {
     if (user.role === 'MANAGER') {
@@ -61,12 +91,16 @@ export class SchedulesAiController {
    * `@RequiresFeature('AI_SCHEDULING')`: "whether a company can turn this on at all is itself
    * feature-flag gated" (FDD §5/§8.5), never an inline check.
    * Rate-limited via `throttle:ai-generate:<companyId>` (TDD §12, resolves review finding #7) —
-   * a flat, plan-independent safety net regardless of tier; plan-differentiated quotas are
-   * explicitly deferred to `billing` (BILLING_FDD §14, product-owner confirmed this phase's
-   * scope). TDD §12 fixes the key pattern/window (24h) but not a specific numeric limit — 10/24h
-   * is this implementation's documented default, flagged in the final report as a
-   * product-owner-confirmable choice, following the exact precedent
-   * `DevicesController.generateEnrollmentCode`'s doc comment already sets for `throttle:enroll`.
+   * a flat, plan-independent abuse safety net regardless of tier. TDD §12 fixes the key
+   * pattern/window (24h) but not a specific numeric limit — 10/24h is this implementation's
+   * documented default, flagged in the final report as a product-owner-confirmable choice,
+   * following the exact precedent `DevicesController.generateEnrollmentCode`'s doc comment
+   * already sets for `throttle:enroll`.
+   * Additionally quota-gated via `assertWithinPlanQuota` (BILLING_FDD §14, product decision
+   * C6, resolved once real usage data existed) — a plan-tiered monthly cap resolved through
+   * `FeatureFlagService.getAiGenerationMonthlyLimit`, never inlined here as an ad hoc check.
+   * This is additive to the flat abuse limiter above, not a replacement: one is "don't hammer
+   * the endpoint" (429), the other is "your plan's monthly allotment is used up" (402).
    */
   @Post('ai-generate')
   @UseGuards(FeatureFlagGuard)
@@ -78,11 +112,19 @@ export class SchedulesAiController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<AiScheduleJobResponseDto> {
     await this.rateLimiter.assertWithinLimit('ai-generate', user.companyId!, 10, 24 * 60 * 60);
+    const monthlyLimit = await this.assertWithinPlanQuota(user.companyId!);
 
     const restaurant = await this.restaurantsService.getById(restaurantId);
     await this.assertManagerAccessToRestaurant(user, restaurantId);
 
     const jobId = await this.schedulesAiService.enqueueGenerate(restaurant.companyId, restaurantId, user.userId, body);
+    if (monthlyLimit !== null) {
+      await this.rateLimiter.recordOccurrence(
+        'ai-generate-quota',
+        user.companyId!,
+        SchedulesAiController.AI_QUOTA_WINDOW_SECONDS,
+      );
+    }
     return plainToInstance(AiScheduleJobResponseDto, { jobId }, { excludeExtraneousValues: true });
   }
 
