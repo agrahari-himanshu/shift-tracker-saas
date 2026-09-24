@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route } from 'react-router';
+import { AppErrorBoundary } from '@shift-tracker/ui';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { useAuth } from '@/hooks/useAuth';
+import { reportClientError } from '@/services/observabilityService';
 
 // Route-based code splitting (frontend TDD §7.3) — every Page is its own lazy
 // chunk; the Suspense boundary lives here, once, at the router level.
@@ -67,28 +69,34 @@ function AuthBootstrap({ children }: { children: ReactNode }) {
 
 export function App() {
   return (
-    <AuthProvider>
-      <AuthBootstrap>
-        <Suspense fallback={<div>Loading...</div>}>
-          <Routes>
-            <Route index element={<DashboardPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            <Route path="/reset-password" element={<ResetPasswordPage />} />
-            <Route path="/companies/:companyId/team" element={<TeamManagementPage />} />
-            <Route path="/restaurants/:restaurantId/devices" element={<DeviceManagementPage />} />
-            <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
-            <Route path="/restaurants/:restaurantId/timelogs" element={<TimeLogsEditorPage />} />
-            <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
-            <Route path="/restaurants/:restaurantId/schedule" element={<ScheduleManagementPage />} />
-            <Route path="/companies/:companyId/payroll-policy" element={<PayrollPolicySettingsPage />} />
-            <Route path="/restaurants/:restaurantId/reports/payroll" element={<PayrollReportPage />} />
-            <Route path="/companies/:companyId/reports/dashboard" element={<DashboardSummaryPage />} />
-            <Route path="/billing" element={<BillingSettingsPage />} />
-          </Routes>
-        </Suspense>
-      </AuthBootstrap>
-    </AuthProvider>
+    <AppErrorBoundary
+      appName="web-admin"
+      releaseHash={import.meta.env.VITE_RELEASE_HASH ?? 'dev'}
+      onReport={reportClientError}
+    >
+      <AuthProvider>
+        <AuthBootstrap>
+          <Suspense fallback={<div>Loading...</div>}>
+            <Routes>
+              <Route index element={<DashboardPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/companies/:companyId/team" element={<TeamManagementPage />} />
+              <Route path="/restaurants/:restaurantId/devices" element={<DeviceManagementPage />} />
+              <Route path="/restaurants/:restaurantId/staff" element={<StaffManagementPage />} />
+              <Route path="/restaurants/:restaurantId/timelogs" element={<TimeLogsEditorPage />} />
+              <Route path="/companies/:companyId/restaurants" element={<RestaurantManagementPage />} />
+              <Route path="/restaurants/:restaurantId/schedule" element={<ScheduleManagementPage />} />
+              <Route path="/companies/:companyId/payroll-policy" element={<PayrollPolicySettingsPage />} />
+              <Route path="/restaurants/:restaurantId/reports/payroll" element={<PayrollReportPage />} />
+              <Route path="/companies/:companyId/reports/dashboard" element={<DashboardSummaryPage />} />
+              <Route path="/billing" element={<BillingSettingsPage />} />
+            </Routes>
+          </Suspense>
+        </AuthBootstrap>
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

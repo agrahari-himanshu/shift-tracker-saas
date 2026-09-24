@@ -79,6 +79,9 @@ export type { EmptyStateProps } from './components/EmptyState';
 export { StatTile } from './components/StatTile';
 export type { StatTileProps } from './components/StatTile';
 
+export { AppErrorBoundary } from './components/AppErrorBoundary';
+export type { AppErrorBoundaryProps } from './components/AppErrorBoundary';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
@@ -108,3 +111,10 @@ export { useDebouncedValue } from './hooks/useDebouncedValue';
 
 export { useToast } from './hooks/useToast';
 export type { UseToastReturn, ToastVariant } from './hooks/useToast';
+
+// Error reporting utilities (frontend TDD §10 revision note, 2026-09-24)
+export { buildClientErrorReport } from './utils/clientErrorReport';
+export type { ClientErrorReport, ClientErrorReporter } from './utils/clientErrorReport';
+
+export { installGlobalErrorReporting } from './utils/installGlobalErrorReporting';
+export type { InstallGlobalErrorReportingOptions } from './utils/installGlobalErrorReporting';
