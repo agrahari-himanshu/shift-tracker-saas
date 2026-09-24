@@ -82,6 +82,18 @@ export type { StatTileProps } from './components/StatTile';
 export { AppErrorBoundary } from './components/AppErrorBoundary';
 export type { AppErrorBoundaryProps } from './components/AppErrorBoundary';
 
+export { MfaQrCode } from './components/MfaQrCode';
+export type { MfaQrCodeProps } from './components/MfaQrCode';
+
+export { MfaSecretReveal } from './components/MfaSecretReveal';
+export type { MfaSecretRevealProps } from './components/MfaSecretReveal';
+
+export { MfaCodeField } from './components/MfaCodeField';
+export type { MfaCodeFieldProps, MfaCodeMode } from './components/MfaCodeField';
+
+export { MfaRecoveryCodesReveal } from './components/MfaRecoveryCodesReveal';
+export type { MfaRecoveryCodesRevealProps } from './components/MfaRecoveryCodesReveal';
+
 // Hooks
 export { useDisclosure } from './hooks/useDisclosure';
 export type { UseDisclosureReturn } from './hooks/useDisclosure';
