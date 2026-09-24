@@ -67,8 +67,15 @@ async function bootstrap() {
   const port = process.env.PORT || 3000;
   const host = process.env.HOST || '0.0.0.0';
 
+  // INFRASTRUCTURE_FDD §12 / TDD §16 (2026-09-24 revision note): `WORKER_MODE` (`web` | `worker`
+  // | `all`, default `all`) is read by `BaseQueueService.onModuleInit()`
+  // (`packages/queue/src/base-queue.service.ts`), which skips constructing a BullMQ `Worker`
+  // when it's `web` — this process still always exposes HTTP regardless of the value, so this
+  // is purely informational logging here, not a branch on the HTTP listener itself.
+  const workerMode = process.env.WORKER_MODE ?? 'all';
+
   await app.listen(port, host, () => {
-    console.log(`Application is running on http://${host}:${port}`);
+    console.log(`Application is running on http://${host}:${port} (WORKER_MODE=${workerMode})`);
     console.log(`Swagger documentation available at http://${host}:${port}/api/docs`);
   });
 }
