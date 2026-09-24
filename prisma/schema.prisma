@@ -46,6 +46,12 @@ enum RoundingDirection {
   DOWN
 }
 
+// *Revision note (2026-09-24): added for payroll period locking, now in scope (FDD §3, §8.3/§8.4 below).
+enum PayrollPeriodStatus {
+  OPEN
+  LOCKED
+}
+
 // BILLING_FDD §3/§4 (Phase B0). `PaymentProvider` intentionally includes RAZORPAY even though
 // only `StripeAdapter` is implemented in B0 — this is the value domain the column will hold
 // once B1 ships the Razorpay adapter, not a signal that Razorpay integration exists yet.
@@ -266,6 +272,7 @@ model Restaurant {
   devices         Device[]
   enrollmentCodes DeviceEnrollmentCode[]
   payrollPolicies PayrollAdjustmentPolicy[]
+  payrollPeriods  PayrollPeriod[]
 
   @@index([companyId])
 }
@@ -344,11 +351,11 @@ model TimeLog {
   staff                    Staff      @relation(fields: [staffId], references: [id])
   clockInAt                DateTime
   clockOutAt               DateTime?
-  breakStartAt             DateTime?
-  breakEndAt               DateTime?
-  breakMinutes             Int? // computed at clock-out, §8
+  breaks                   Break[]    // §8; replaces the single breakStartAt/breakEndAt pair, see revision note below
+  breakMinutes             Int? // computed at clock-out, §8 — now summed across all Break rows
   paidMinutes              Int? // computed at clock-out, §8
   adjustmentPolicySnapshot Json? // full PayrollAdjustmentPolicy fields as applied, §8
+  payrollPeriodId          String? // §8.3 — set once a PayrollPeriod covering clockInAt exists; gates correction
   deviceId                 String?
   device                   Device?    @relation(fields: [deviceId], references: [id])
   abandonedAlertSentAt     DateTime? // set once the §8.4 alert fires, so it never re-fires for the same TimeLog
@@ -360,6 +367,60 @@ model TimeLog {
   @@index([companyId])
   @@index([restaurantId, clockInAt])
   @@index([staffId, clockInAt])
+}
+
+// *Revision note (2026-09-24): "Multiple breaks per shift," previously out of scope (FDD §3), is
+// now in scope by product decision. New child entity, replacing TimeLog.breakStartAt/breakEndAt.
+// No companyId/restaurantId here — tenant scoping is transitive via the `timeLog` relation, same
+// pattern as other TimeLog-scoped reads. `breakStartAt` is non-nullable (a Break row is only
+// created once a break actually starts); `breakEndAt` is nullable (open break in progress).
+model Break {
+  id           String    @id @default(uuid())
+  timeLogId    String
+  timeLog      TimeLog   @relation(fields: [timeLogId], references: [id])
+  breakStartAt DateTime
+  breakEndAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([timeLogId])
+}
+// Migration note: a hand-edited migration (prisma migrate dev will not regenerate the backfill
+// correctly) creates this table, backfills each existing TimeLog's non-null breakStartAt/
+// breakEndAt (and open breakStartAt-only) into Break rows, then drops the two columns from
+// TimeLog. §8.1's computePaidMinutes sums breakMinutes across all of a TimeLog's Break rows
+// instead of deriving it from one pair — the "explicit break minutes always count first,
+// auto-deduct is a no-explicit-break fallback" rule (§8.1) is otherwise unchanged.
+//
+// TODO: §8.1's jurisdictionRule revision note (2026-09-24) depends on this landing first (real
+// per-break windows for meal-break timing evaluation) — jurisdictionRule itself is NOT
+// implemented as part of this change; out of scope.
+
+// *Revision note (2026-09-24): "Payroll period locking," previously out of scope (FDD §3), is now
+// in scope by product decision. New entity gating §8.3's correction endpoint:
+model PayrollPeriod {
+  id               String              @id @default(uuid())
+  restaurantId     String
+  companyId        String
+  restaurant       Restaurant          @relation(fields: [restaurantId], references: [id])
+  periodStart      DateTime
+  periodEnd        DateTime
+  status           PayrollPeriodStatus @default(OPEN) // OPEN | LOCKED
+  lockedAt         DateTime?
+  lockedByUserId   String?
+  reopenedAt       DateTime?
+  reopenedByUserId String?
+  // backend-engineer addition (2026-09-24), not named by the TDD: the TDD's revision note says a
+  // correction landing after reopen should "re-flag the period for re-export" but doesn't name a
+  // field for it. `needsReexport` is that flag — set true on reopen (a correction may follow that
+  // invalidates the prior export), reset to false on re-lock (re-locking implies the
+  // reconciliation/re-export the reopen was for has happened).
+  needsReexport    Boolean             @default(false)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([companyId])
+  @@unique([restaurantId, periodStart, periodEnd])
 }
 
 model Device {
