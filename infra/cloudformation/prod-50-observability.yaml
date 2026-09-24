@@ -1,0 +1,232 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  CloudWatch alarms + dashboard for the prod-* tier (docs/INFRASTRUCTURE_FDD.md §8): api
+  + worker Fargate CPU/mem, RDS free storage + connection count, ALB 5xx rate, plus a
+  dashboard summarizing all of it. The ECS log groups themselves (the log driver target
+  for both services, with a retention policy) are defined in prod-30-compute.yaml
+  alongside the task definitions that write to them — that's a design choice made here
+  so prod-30's services are self-sufficient without a forward dependency on this stack;
+  this template imports those log group names for the dashboard's log-insights widgets
+  rather than redefining them. Depends on prod-10-network.yaml (indirectly, via the
+  cluster/ALB it built), prod-20-rds.yaml, and prod-30-compute.yaml.
+
+Parameters:
+  RdsStackName:
+    Type: String
+  ComputeStackName:
+    Type: String
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: Optional SNS topic ARN to notify on alarm state change. Leave blank to create alarms with no action (visible in the console only).
+  ApiCpuAlarmThreshold:
+    Type: Number
+    Default: 80
+  ApiMemAlarmThreshold:
+    Type: Number
+    Default: 85
+  WorkerCpuAlarmThreshold:
+    Type: Number
+    Default: 80
+  WorkerMemAlarmThreshold:
+    Type: Number
+    Default: 85
+  RdsFreeStorageThresholdBytes:
+    Type: Number
+    Default: 2147483648
+    Description: Alarm when RDS free storage drops below this (default 2 GiB).
+  RdsMaxConnections:
+    Type: Number
+    Default: 80
+    Description: Alarm when RDS DatabaseConnections exceeds this.
+  Alb5xxThreshold:
+    Type: Number
+    Default: 10
+    Description: Alarm when ALB HTTPCode_Target_5XX_Count exceeds this within one evaluation period.
+
+Conditions:
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
+
+Resources:
+  ApiCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shift-tracker-prod-api-cpu-high
+      Namespace: AWS/ECS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-EcsClusterName'
+        - Name: ServiceName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-ApiServiceName'
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: !Ref ApiCpuAlarmThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ApiMemAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shift-tracker-prod-api-mem-high
+      Namespace: AWS/ECS
+      MetricName: MemoryUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-EcsClusterName'
+        - Name: ServiceName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-ApiServiceName'
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: !Ref ApiMemAlarmThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  WorkerCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shift-tracker-prod-worker-cpu-high
+      Namespace: AWS/ECS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-EcsClusterName'
+        - Name: ServiceName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-WorkerServiceName'
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: !Ref WorkerCpuAlarmThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  WorkerMemAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shift-tracker-prod-worker-mem-high
+      Namespace: AWS/ECS
+      MetricName: MemoryUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-EcsClusterName'
+        - Name: ServiceName
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-WorkerServiceName'
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: !Ref WorkerMemAlarmThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  RdsFreeStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shift-tracker-prod-rds-free-storage-low
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub '${RdsStackName}-DbInstanceIdentifier'
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: !Ref RdsFreeStorageThresholdBytes
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  RdsConnectionCountAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shift-tracker-prod-rds-connections-high
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub '${RdsStackName}-DbInstanceIdentifier'
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: !Ref RdsMaxConnections
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  Alb5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shift-tracker-prod-alb-5xx-high
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - Name: LoadBalancer
+          Value:
+            Fn::ImportValue: !Sub '${ComputeStackName}-AlbFullName'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: !Ref Alb5xxThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ServiceHealthDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: shift-tracker-prod-service-health
+      DashboardBody:
+        Fn::Sub:
+          - |
+            {
+              "widgets": [
+                {"type":"metric","x":0,"y":0,"width":8,"height":6,"properties":{"title":"api CPU/Mem","view":"timeSeries","metrics":[
+                  ["AWS/ECS","CPUUtilization","ClusterName","${ClusterName}","ServiceName","${ApiServiceName}"],
+                  ["AWS/ECS","MemoryUtilization","ClusterName","${ClusterName}","ServiceName","${ApiServiceName}"]
+                ],"period":300}},
+                {"type":"metric","x":8,"y":0,"width":8,"height":6,"properties":{"title":"worker CPU/Mem","view":"timeSeries","metrics":[
+                  ["AWS/ECS","CPUUtilization","ClusterName","${ClusterName}","ServiceName","${WorkerServiceName}"],
+                  ["AWS/ECS","MemoryUtilization","ClusterName","${ClusterName}","ServiceName","${WorkerServiceName}"]
+                ],"period":300}},
+                {"type":"metric","x":16,"y":0,"width":8,"height":6,"properties":{"title":"ALB requests/5xx","view":"timeSeries","metrics":[
+                  ["AWS/ApplicationELB","RequestCount","LoadBalancer","${AlbFullName}"],
+                  ["AWS/ApplicationELB","HTTPCode_Target_5XX_Count","LoadBalancer","${AlbFullName}"]
+                ],"period":300}},
+                {"type":"metric","x":0,"y":6,"width":8,"height":6,"properties":{"title":"RDS free storage / connections","view":"timeSeries","metrics":[
+                  ["AWS/RDS","FreeStorageSpace","DBInstanceIdentifier","${DbInstanceIdentifier}"],
+                  ["AWS/RDS","DatabaseConnections","DBInstanceIdentifier","${DbInstanceIdentifier}"]
+                ],"period":300}},
+                {"type":"log","x":8,"y":6,"width":16,"height":6,"properties":{"title":"Recent api error logs","view":"table","region":"${AWS::Region}","query":"SOURCE '${ApiLogGroupName}' | fields @timestamp, @message | filter level = 'error' | sort @timestamp desc | limit 50"}}
+              ]
+            }
+          - ClusterName:
+              Fn::ImportValue: !Sub '${ComputeStackName}-EcsClusterName'
+            ApiServiceName:
+              Fn::ImportValue: !Sub '${ComputeStackName}-ApiServiceName'
+            WorkerServiceName:
+              Fn::ImportValue: !Sub '${ComputeStackName}-WorkerServiceName'
+            AlbFullName:
+              Fn::ImportValue: !Sub '${ComputeStackName}-AlbFullName'
+            DbInstanceIdentifier:
+              Fn::ImportValue: !Sub '${RdsStackName}-DbInstanceIdentifier'
+            ApiLogGroupName:
+              Fn::ImportValue: !Sub '${ComputeStackName}-ApiLogGroupName'
+
+Outputs:
+  DashboardName:
+    Value: !Ref ServiceHealthDashboard

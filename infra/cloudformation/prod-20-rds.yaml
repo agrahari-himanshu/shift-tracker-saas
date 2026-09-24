@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  RDS PostgreSQL for the prod-* tier (docs/INFRASTRUCTURE_FDD.md §3): Multi-AZ, private
+  subnets, daily automated snapshots with 7-day retention, point-in-time recovery
+  enabled. Depends on prod-10-network.yaml (subnets/SG) and prod-15-secrets.yaml
+  (master credentials) via cross-stack exports.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Description: Stack name of the deployed prod-10-network.yaml stack.
+  DbCredentialsSecretName:
+    Type: String
+    Default: shift-tracker/prod/db-master-credentials
+    Description: >
+      Secrets Manager secret name/ID from prod-15-secrets.yaml (fixed literal name there,
+      not stack-name-derived). Dynamic references ({{resolve:secretsmanager:...}}) must be
+      a literal string at template-parse time, so this is a plain parameter rather than an
+      Fn::ImportValue — Fn::ImportValue cannot be nested inside a dynamic reference.
+  DBInstanceClass:
+    Type: String
+    Default: db.t3.micro
+  DBAllocatedStorage:
+    Type: Number
+    Default: 20
+  DBName:
+    Type: String
+    Default: shift_tracker
+  EngineVersion:
+    Type: String
+    Default: '17.2'
+
+Resources:
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private subnets for Shift Tracker prod RDS
+      SubnetIds:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetAId'
+        - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetBId'
+      Tags:
+        - Key: Name
+          Value: shift-tracker-prod-db-subnet-group
+
+  DbInstance:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: shift-tracker-prod-db
+      Engine: postgres
+      EngineVersion: !Ref EngineVersion
+      DBInstanceClass: !Ref DBInstanceClass
+      AllocatedStorage: !Ref DBAllocatedStorage
+      StorageType: gp3
+      DBName: !Ref DBName
+      MasterUsername:
+        !Sub '{{resolve:secretsmanager:${DbCredentialsSecretName}:SecretString:username}}'
+      MasterUserPassword:
+        !Sub '{{resolve:secretsmanager:${DbCredentialsSecretName}:SecretString:password}}'
+      MultiAZ: true
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-RdsSecurityGroupId'
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      PreferredBackupWindow: '03:00-04:00'
+      PreferredMaintenanceWindow: 'sun:04:30-sun:05:30'
+      DeletionProtection: true
+      EnablePerformanceInsights: false
+      # PITR is implicit in RDS once automated backups (BackupRetentionPeriod > 0) are on —
+      # there is no separate "enable PITR" toggle for RDS (only for Aurora clusters).
+      CopyTagsToSnapshot: true
+      Tags:
+        - Key: Name
+          Value: shift-tracker-prod-db
+
+Outputs:
+  DbInstanceEndpointAddress:
+    Value: !GetAtt DbInstance.Endpoint.Address
+    Export:
+      Name: !Sub '${AWS::StackName}-DbEndpointAddress'
+  DbInstancePort:
+    Value: !GetAtt DbInstance.Endpoint.Port
+    Export:
+      Name: !Sub '${AWS::StackName}-DbEndpointPort'
+  DbInstanceIdentifier:
+    Value: !Ref DbInstance
+    Export:
+      Name: !Sub '${AWS::StackName}-DbInstanceIdentifier'
