@@ -16,7 +16,8 @@
     "seed:platform-admin": "ts-node -P tsconfig.json src/platform-admin/seed-platform-admin.ts",
     "seed:features": "ts-node -P tsconfig.json src/feature-flags/seed-features.ts",
     "seed:plans": "ts-node -P tsconfig.json src/billing/seed-plans.ts",
-    "seed:demo-data": "ts-node -P tsconfig.json src/dev-data/seed-demo-data.ts"
+    "seed:demo-data": "ts-node -P tsconfig.json src/dev-data/seed-demo-data.ts",
+    "verify:break-backfill-idempotency": "ts-node -P tsconfig.json src/dev-data/verify-break-backfill-idempotency.ts"
   },
   "dependencies": {
     "@aws-sdk/client-ses": "^3.600.0",
@@ -48,6 +49,7 @@
     "cookie-parser": "^1.4.6",
     "ioredis": "^5.4.1",
     "nestjs-pino": "^4.1.0",
+    "otplib": "^12.0.1",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pino": "^8.0.0",

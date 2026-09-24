@@ -9,6 +9,7 @@ import {
   ForgotPasswordRequestDto,
   ResetPasswordRequestDto,
   ResendVerificationRequestDto,
+  MfaChallengeRequestDto,
 } from '@shift-tracker/types';
 import { AuthService } from './auth.service';
 import { AuthTokensResponseDto } from './dto/auth-tokens-response.dto';
@@ -50,8 +51,9 @@ export class AuthController {
 
   @Post('login')
   async login(@Body() body: LoginRequestDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokensResponseDto> {
-    // TDD §6/§12 — per-account, not per-IP; caps FAILED attempts (Owner/Manager/Platform Admin
-    // accounts carry no MFA). A bucket already at the limit blocks further attempts outright.
+    // TDD §6/§12 — per-account, not per-IP; caps FAILED attempts. Note: this cap protects the
+    // password factor specifically — an MFA-enabled account's *second* factor is separately
+    // rate-limited on `POST /auth/mfa/challenge` (TDD §6.8/§12).
     const LOGIN_LIMIT = 10;
     const LOGIN_WINDOW_SECONDS = 15 * 60;
     if (await this.rateLimiter.isExceeded('login', body.email, LOGIN_LIMIT)) {
@@ -63,6 +65,55 @@ export class AuthController {
       result = await this.authService.login(body.email, body.password);
     } catch (err) {
       await this.rateLimiter.recordOccurrence('login', body.email, LOGIN_WINDOW_SECONDS);
+      throw err;
+    }
+
+    // TDD §6.8 — MFA enabled: no refresh-token cookie, no session tokens. `result` here is
+    // `{ mfaRequired: true, mfaChallengeToken }`, not a full login result.
+    if (result.mfaRequired) {
+      return plainToInstance(AuthTokensResponseDto, {
+        mfaRequired: true,
+        mfaChallengeToken: result.mfaChallengeToken,
+      });
+    }
+
+    setRefreshCookie(res, result.refreshToken);
+    return plainToInstance(AuthTokensResponseDto, {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+      memberships: result.memberships,
+      restaurantAssignments: result.restaurantAssignments,
+    });
+  }
+
+  /**
+   * `POST /auth/mfa/challenge` (TDD §6.8) — the second step of login, completing what
+   * `POST /auth/login` started once it returned `mfaChallengeToken`. Authenticated by the
+   * challenge token itself (verified inside `AuthService.completeMfaChallenge`), not a JWT
+   * bearer session — no `JwtAuthGuard` here, there is no prior session to guard.
+   *
+   * Rate-limited per TDD §12's `throttle:<name>:<scope>` precedent (login/PIN/enrollment/
+   * invites) — a TOTP/recovery code is a much smaller guessable space than a password, so this
+   * endpoint is exactly the kind of brute-force surface that precedent exists to cover.
+   * Scoped by `mfaChallengeToken` itself (not email/userId, both unknown until the token is
+   * verified) — a fresh login attempt mints a fresh token, so this doesn't cross-penalize
+   * unrelated login attempts for the same account.
+   */
+  @Post('mfa/challenge')
+  @HttpCode(HttpStatus.OK)
+  async mfaChallenge(@Body() body: MfaChallengeRequestDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokensResponseDto> {
+    const MFA_CHALLENGE_LIMIT = 10;
+    const MFA_CHALLENGE_WINDOW_SECONDS = 15 * 60;
+    if (await this.rateLimiter.isExceeded('mfa-challenge', body.mfaChallengeToken, MFA_CHALLENGE_LIMIT)) {
+      throw new RateLimitExceededException();
+    }
+
+    let result;
+    try {
+      result = await this.authService.completeMfaChallenge(body.mfaChallengeToken, body.code);
+    } catch (err) {
+      await this.rateLimiter.recordOccurrence('mfa-challenge', body.mfaChallengeToken, MFA_CHALLENGE_WINDOW_SECONDS);
       throw err;
     }
 

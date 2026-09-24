@@ -97,6 +97,7 @@ model User {
   sentInvites             Invite[]                 @relation("InviteSender")
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
+  mfa                     UserMfa?
 
   @@index([email])
 }
@@ -139,6 +140,60 @@ model PasswordResetToken {
   createdAt  DateTime  @default(now())
 
   @@index([userId])
+}
+
+// TDD §6.8 (implements FDD §7.1) — TOTP-based MFA for Owner/Manager/Platform Admin accounts.
+// `userId` (not `companyId`) is the scoping key — an account's MFA enrollment is a property of
+// the User, not of any one tenant, matching RefreshToken/EmailVerificationToken/
+// PasswordResetToken's existing "user-scoped, not tenant-scoped" precedent above. Deliberately
+// NOT added to TENANT_SCOPED_MODELS (`tenant-scoping.middleware.ts`) or any RLS policy, for the
+// same reason those three aren't: no `companyId` column exists to scope by, and every access
+// path already keys off the authenticated (or challenge-token-verified) `userId`.
+//
+// Deviation from TDD §6.8's literal field list, flagged for reviewer: the TDD names a flat
+// `recoveryCodesHashed: string[]` field on `UserMfa`. A plain string array can record hashes
+// but not, per-hash, whether that specific code has already been consumed (only "the whole
+// array" as one value) — and recovery codes are explicitly single-use (§6.8, same
+// `consumedAt` shape as `Invite`/`DeviceEnrollmentCode`). This model instead keeps every other
+// TDD-named field verbatim (`userId`, `secretEncrypted`, `enabledAt` nullable-until-confirmed,
+// `createdAt`, `updatedAt`) and moves the recovery codes to a one-to-many `RecoveryCode` model
+// below (the TDD's own suggested secondary shape) so each code's `consumedAt` is tracked
+// individually. Not one of the two hand-edited-SQL migrations called out in TDD §3
+// (`PayrollAdjustmentPolicy`'s scope-based partial unique indexes, `DeviceEnrollmentCode`'s
+// unconsumed-code partial unique index) — this is a plain `@@unique`/`@id`, ordinary
+// `prisma migrate dev` migration.
+model UserMfa {
+  id              String    @id @default(uuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id])
+  // AES-256-GCM ciphertext of the base32 TOTP secret (iv + authTag + ciphertext, base64-joined
+  // — see `mfa-encryption.util.ts`), keyed by the app-level `MFA_ENCRYPTION_KEY` env secret.
+  // Genuinely encrypted, not just base32-encoded — TDD §6.8 / this task's explicit requirement.
+  secretEncrypted String
+  // Null until POST /auth/mfa/verify confirms the first TOTP code; enrollment is "pending"
+  // until then. Set to non-null on verify, back to null (row deleted, in this implementation)
+  // on disable.
+  enabledAt       DateTime?
+  recoveryCodes   RecoveryCode[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+// Secondary model (TDD §6.8's own suggested shape) tracking individual consumption of the
+// one-time-reveal recovery code batch issued by POST /auth/mfa/verify. `codeHash` is bcrypt at
+// PASSWORD_BCRYPT_COST (12), matching password hashing per TDD §6.8. `consumedAt` mirrors
+// `Invite.consumedAt`/`DeviceEnrollmentCode.consumedAt`'s single-use shape.
+model RecoveryCode {
+  id         String    @id @default(uuid())
+  userMfaId  String
+  userMfa    UserMfa   @relation(fields: [userMfaId], references: [id])
+  codeHash   String
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userMfaId])
 }
 
 model Company {

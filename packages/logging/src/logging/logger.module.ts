@@ -34,6 +34,16 @@ import { randomUUID } from 'node:crypto';
               '*.secretKey',
               '*.webhookSecret',
               '*.signingSecret',
+              // TDD §6.8 (implements FDD §7.1) — MFA. `secretEncrypted` is genuinely encrypted
+              // at rest (AES-256-GCM), but the ciphertext plus the caller-supplied TOTP/recovery
+              // code in a request body are still secret-bearing values that must never reach
+              // structured logs, however they end up on a logged object.
+              'req.body.code',
+              'req.body.mfaChallengeToken',
+              '*.secretEncrypted',
+              '*.codeHash',
+              '*.mfaChallengeToken',
+              '*.recoveryCodes',
             ],
             censor: '[redacted]',
           },

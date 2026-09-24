@@ -5,6 +5,8 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { AuthorizationService } from './authorization.service';
+import { MfaController } from './mfa.controller';
+import { MfaService } from './mfa.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -33,7 +35,7 @@ import { RestaurantManagerModule } from '../restaurants/restaurant-manager.modul
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, MfaController],
   providers: [
     AuthService,
     AuthorizationService,
@@ -44,6 +46,7 @@ import { RestaurantManagerModule } from '../restaurants/restaurant-manager.modul
     CompanySuspensionService,
     PlatformAdminGuard,
     RateLimiterService,
+    MfaService,
   ],
   exports: [
     AuthService,
@@ -55,6 +58,7 @@ import { RestaurantManagerModule } from '../restaurants/restaurant-manager.modul
     PlatformAdminGuard,
     RateLimiterService,
     JwtModule,
+    MfaService,
   ],
 })
 export class AuthModule {}
