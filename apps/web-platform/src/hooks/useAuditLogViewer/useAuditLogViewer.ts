@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useDebouncedValue } from '@shift-tracker/ui';
 import { useAuditLogContext } from '../../contexts/AuditLogContext';
 import { auditLogAdminService } from '../../services/auditLogAdminService';
 
 const PAGE_SIZE = 20;
+const FILTER_DEBOUNCE_MS = 250;
 
 /**
  * Composed hook (frontend TDD §4.2, new for the audit-log viewer) — owns
@@ -14,19 +16,28 @@ const PAGE_SIZE = 20;
  * `page` here is 0-indexed to match `DataTable`'s pagination contract
  * (`usePagination`'s convention); the service call converts to the backend's
  * 1-indexed `page` query param.
+ *
+ * `companyId`/`entityType` are debounced at ~250ms (the same figure
+ * `useTableFilters` and frontend TDD §7.4 use) before triggering a refetch —
+ * these are server-side query params, so without debouncing, every keystroke
+ * would refire the request (frontend TDD §7.2 revision note, 2026-09-24).
+ * The returned `companyId`/`entityType` stay undebounced so the controlled
+ * inputs remain responsive.
  */
 export function useAuditLogViewer() {
   const { entries, setEntries, total, setTotal, isLoading, setIsLoading } = useAuditLogContext();
   const [companyId, setCompanyId] = useState('');
   const [entityType, setEntityType] = useState('');
   const [page, setPage] = useState(0);
+  const debouncedCompanyId = useDebouncedValue(companyId, FILTER_DEBOUNCE_MS);
+  const debouncedEntityType = useDebouncedValue(entityType, FILTER_DEBOUNCE_MS);
 
   const refetch = useCallback(async () => {
     setIsLoading(true);
     try {
       const result = await auditLogAdminService.list({
-        companyId: companyId || undefined,
-        entityType: entityType || undefined,
+        companyId: debouncedCompanyId || undefined,
+        entityType: debouncedEntityType || undefined,
         page: page + 1,
         pageSize: PAGE_SIZE,
       });
@@ -35,7 +46,7 @@ export function useAuditLogViewer() {
     } finally {
       setIsLoading(false);
     }
-  }, [companyId, entityType, page, setIsLoading, setEntries, setTotal]);
+  }, [debouncedCompanyId, debouncedEntityType, page, setIsLoading, setEntries, setTotal]);
 
   useEffect(() => {
     refetch();

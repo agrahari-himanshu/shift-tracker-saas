@@ -1,12 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Typography, Dialog, DialogTitle, DialogContent } from '@mui/material';
-import { Button, useDisclosure } from '@shift-tracker/ui';
+import { Typography, Dialog, DialogTitle } from '@mui/material';
+import { Button, useDisclosure, useTableFilters } from '@shift-tracker/ui';
 import { useRestaurantManagement } from '../../hooks/useRestaurantManagement';
-import { RestaurantTable } from '../../components/RestaurantTable';
+import { RESTAURANT_SEARCH_FILTERS, RestaurantTable } from '../../components/RestaurantTable';
 import { RestaurantForm } from '../../components/RestaurantForm';
 import type { RestaurantFormValues } from '../../components/RestaurantForm';
-import { Header, Root } from './RestaurantManagementView.styles';
+import { Content, Header, Root } from './RestaurantManagementView.styles';
 
 /**
  * Composes `useRestaurantManagement()` (the one composed hook per frontend TDD
@@ -17,6 +17,10 @@ import { Header, Root } from './RestaurantManagementView.styles';
 export function RestaurantManagementView() {
   const { restaurantList, isLoading, createRestaurant, updateRestaurant, deleteRestaurant } =
     useRestaurantManagement();
+  const { filterValues, setFilterValue, resetFilters, filteredRows, activeFilterCount } = useTableFilters(
+    restaurantList,
+    RESTAURANT_SEARCH_FILTERS,
+  );
   const navigate = useNavigate();
   const formDialog = useDisclosure();
   const [editingRestaurantId, setEditingRestaurantId] = useState<string | null>(null);
@@ -109,7 +113,7 @@ export function RestaurantManagementView() {
       </Header>
 
       <RestaurantTable
-        restaurantList={restaurantList}
+        restaurantList={filteredRows}
         isLoading={isLoading}
         onEdit={handleOpenEdit}
         onDelete={handleDelete}
@@ -118,11 +122,14 @@ export function RestaurantManagementView() {
         onPayrollReport={handlePayrollReport}
         onDevices={handleDevices}
         onTimeLogs={handleTimeLogs}
+        filterValues={filterValues}
+        onFilterChange={setFilterValue}
+        onFiltersReset={activeFilterCount > 0 ? resetFilters : undefined}
       />
 
       <Dialog open={formDialog.isOpen} onClose={formDialog.close}>
         <DialogTitle>{editingRestaurantId ? 'Edit restaurant' : 'Add restaurant'}</DialogTitle>
-        <DialogContent>
+        <Content>
           <RestaurantForm
             initialValues={
               editingRestaurant
@@ -137,7 +144,7 @@ export function RestaurantManagementView() {
             onSubmit={handleSubmit}
             onCancel={formDialog.close}
           />
-        </DialogContent>
+        </Content>
       </Dialog>
     </Root>
   );

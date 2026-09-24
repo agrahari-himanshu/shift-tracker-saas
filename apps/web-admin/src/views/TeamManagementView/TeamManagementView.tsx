@@ -1,6 +1,14 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Typography } from '@mui/material';
-import { Button, ConfirmDialog, DataTable, DataTableColumn, useDisclosure } from '@shift-tracker/ui';
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  DataTableColumn,
+  DataTableFilterDef,
+  useDisclosure,
+  useTableFilters,
+} from '@shift-tracker/ui';
 import type { TeamMemberResponseDto } from '@shift-tracker/types';
 import { useTeamManagement } from '../../hooks/useTeamManagement';
 import { InviteFormDialog } from '../../components/InviteFormDialog';
@@ -12,6 +20,25 @@ export interface TeamManagementViewProps {
 }
 
 /**
+ * Search filter over email/role — the only column is `render`-only
+ * (`TeamMemberRow`), so `matches` reads the DTO directly rather than a
+ * column key, per `DataTableFilterDef`'s documented "not derived from a
+ * column key" case (frontend TDD §7.2 revision note, 2026-09-24).
+ */
+const TEAM_SEARCH_FILTERS: DataTableFilterDef<TeamMemberResponseDto>[] = [
+  {
+    key: 'q',
+    kind: 'search',
+    label: 'Search team',
+    placeholder: 'Search by email or role…',
+    matches: (member, value) => {
+      const needle = value.toLowerCase();
+      return member.email.toLowerCase().includes(needle) || member.role.toLowerCase().includes(needle);
+    },
+  },
+];
+
+/**
  * US-F1.5 (OWNER-only, narrowed this phase) — calls `useTeamManagement(companyId)`,
  * renders a `DataTable` of `TeamMemberRow`s + revoke action behind `ConfirmDialog`.
  * Owns only local UI state (which dialog is open, which member is pending revoke) —
@@ -19,6 +46,10 @@ export interface TeamManagementViewProps {
  */
 export function TeamManagementView({ companyId }: TeamManagementViewProps) {
   const { members, isLoading, invite, revoke, canRevoke } = useTeamManagement(companyId);
+  const { filterValues, setFilterValue, resetFilters, filteredRows, activeFilterCount } = useTableFilters(
+    members,
+    TEAM_SEARCH_FILTERS,
+  );
   const inviteDialog = useDisclosure();
   const [isInviting, setIsInviting] = useState(false);
   const [revokingMemberId, setRevokingMemberId] = useState<string | null>(null);
@@ -72,9 +103,13 @@ export function TeamManagementView({ companyId }: TeamManagementViewProps) {
 
       <DataTable
         columns={columns}
-        rows={members}
+        rows={filteredRows}
         getRowKey={(member) => member.id}
         emptyMessage={isLoading ? 'Loading…' : 'No team members yet.'}
+        filters={TEAM_SEARCH_FILTERS}
+        filterValues={filterValues}
+        onFilterChange={setFilterValue}
+        onFiltersReset={activeFilterCount > 0 ? resetFilters : undefined}
       />
 
       <InviteFormDialog open={inviteDialog.isOpen} isSubmitting={isInviting} onSubmit={handleInvite} onClose={inviteDialog.close} />

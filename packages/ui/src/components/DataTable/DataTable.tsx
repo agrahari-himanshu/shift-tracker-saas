@@ -141,6 +141,17 @@ export const DataTable = memo(function DataTable<T>({
   const sentinelRef = useRef<HTMLTableRowElement | null>(null);
 
   const hasFilters = Boolean(filters && filters.length > 0);
+  // Distinct from `hasFilters` above: whether a filter is actually narrowing
+  // the result set right now, vs. just configured — every `DataTable` call
+  // site now attaches a search filter unconditionally (frontend TDD §7.2
+  // revision note, 2026-09-24), so a genuinely empty table (no rows have
+  // ever existed) must still hit the never-had-data branch below rather
+  // than being mistaken for "filtered to zero" just because filter defs
+  // exist.
+  const hasActiveFilters = Boolean(
+    hasFilters &&
+      (filters as DataTableFilterDef<T>[]).some((filter) => (filterValues?.[filter.key] ?? '') !== '')
+  );
   const effectiveLoadMode: DataTableLoadMode =
     loadMode ??
     (typeof page === 'number' && typeof pageCount === 'number' && onPageChange
@@ -192,8 +203,10 @@ export const DataTable = memo(function DataTable<T>({
   // Never-had-data vs. filtered-to-zero (marine-design-system.md, "Empty
   // State — Two-Phase Pattern") — only the former replaces the whole shell;
   // the latter keeps the filter bar and column headers visible so the user
-  // can see and adjust what's filtering everything out.
-  if (rows.length === 0 && !hasFilters) {
+  // can see and adjust what's filtering everything out. Gated on
+  // `hasActiveFilters`, not `hasFilters` — a table with a search box nobody
+  // has typed into yet is still "never had data", not "filtered to zero".
+  if (rows.length === 0 && !hasActiveFilters) {
     return (
       <EmptyStateRoot>
         <Typography variant="body2">{emptyMessage}</Typography>
@@ -304,7 +317,7 @@ export const DataTable = memo(function DataTable<T>({
   // the design system's two-phase empty-state rule, instead of collapsing
   // to `EmptyStateRoot` (which would hide the filter bar with no way to
   // clear it).
-  if (rows.length === 0 && hasFilters) {
+  if (rows.length === 0 && hasActiveFilters) {
     return (
       <TableWrap>
         {filterBar}

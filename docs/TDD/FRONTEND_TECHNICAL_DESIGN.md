@@ -51,7 +51,7 @@ Every app has the same five directories (`components/views/pages/contexts/hooks/
 | `EmptyState` | Consistent "nothing here yet" treatment across every list in every app. |
 | `AppShell` (+ `NavRail`, `TopBar`) | Layout skeleton shared by `web-admin`/`web-platform` (kiosk has no shell — it's one full-bleed view). |
 | `ToastHost` | Notification surface, driven by a shared `useToast` pure hook (§4.1). |
-| `FormField` family (`TextField`, `SelectField`, `DateField`) | Wraps MUI + `react-hook-form`'s `Controller` once, so every form in every app gets the same label/error/helper-text layout for free. |
+| `FormField` family (`TextField`, `SearchField`, `SelectField`, `DateField`) | Wraps MUI + `react-hook-form`'s `Controller` once, so every form in every app gets the same label/error/helper-text layout for free. `SearchField` is the exception that isn't `Controller`-driven — it's `DataTableFilterBar`'s `kind: 'search'` input (§7.2), sharing the family's value/onChange contract but adding a leading search icon and a conditional trailing clear action. |
 
 ### 3.2 `web-admin`-specific
 
@@ -238,6 +238,8 @@ A pure component never needs to `useMemo` internally to protect itself from a ca
 ### 7.2 Virtualization is a drop-in, not a rewrite
 
 `DataTable<T>` accepts an optional `virtualize?: boolean` prop (backed by `@tanstack/react-virtual` internally). Small lists (most restaurants' staff rosters) render with `virtualize` unset — plain DOM rows, simplest possible render path. Large lists (platform-wide audit log, a company with hundreds of staff across restaurants) pass `virtualize={true}`. The rows/columns/sort/pagination contract is identical either way — a caller flips one prop when data volume crosses a threshold, rather than swapping components.
+
+*Revision note (2026-09-24):* every `DataTable` call site now carries an omni-search `filters` def (one `kind: 'search'` filter ORing a `matches` predicate across that table's human-readable text fields), driven by `useTableFilters` for the in-memory tables and by `DataTableFilterBar` standalone for `AuditLogViewerView`'s server-side params. Filter defs live as a module const beside `columns` in the same file — a `matches` predicate is domain knowledge about the row type, and a stable const reference is also what `useTableFilters`' `filters` dependency requires (§7.1). Two exceptions: `TeamManagementView`/`TimeLogsEditorView` build their filter def in a `useMemo` instead of a module const, because their `matches` predicate closes over View-local state (`staffNameById`) rather than reading the row directly — still a stable reference per render, just not static. The two server-paginated tables (`InvoiceHistoryTable`, `AuditLogViewerView`) only ever search the rows/page already loaded, not the full dataset — their search filter is labelled accordingly ("Search this page" / "Search loaded entries") rather than gaining a new API query param. This also surfaced a `DataTable` empty-state bug: the never-had-data vs. filtered-to-zero branching used to key off whether filter *defs* were configured (`hasFilters`), which broke once defs are attached unconditionally — a genuinely empty table would show "no results match the current filters" instead of its real empty message. Fixed by keying the branch off whether a filter is actually *active* (`hasActiveFilters`: some `filterValues` entry is non-empty) instead.
 
 ### 7.3 Route-based code splitting
 

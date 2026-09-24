@@ -1,10 +1,28 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Typography } from '@mui/material';
-import { ConfirmDialog, DataTable, DataTableColumn } from '@shift-tracker/ui';
+import { ConfirmDialog, DataTable, DataTableColumn, DataTableFilterDef, useTableFilters } from '@shift-tracker/ui';
 import type { PlatformCompanyResponseDto } from '@shift-tracker/types';
 import { useCompanyAdmin } from '../../hooks/useCompanyAdmin';
 import { CompanyRow } from '../../components/CompanyRow';
 import { Root } from './CompaniesView.styles';
+
+/** Search over name/slug/owner email (frontend TDD §7.2 revision note, 2026-09-24). */
+const COMPANY_SEARCH_FILTERS: DataTableFilterDef<PlatformCompanyResponseDto>[] = [
+  {
+    key: 'q',
+    kind: 'search',
+    label: 'Search companies',
+    placeholder: 'Search by name, slug, or owner email…',
+    matches: (company, value) => {
+      const needle = value.toLowerCase();
+      return (
+        company.name.toLowerCase().includes(needle) ||
+        company.slug.toLowerCase().includes(needle) ||
+        company.ownerEmail.toLowerCase().includes(needle)
+      );
+    },
+  },
+];
 
 interface PendingAction {
   companyId: string;
@@ -25,6 +43,10 @@ interface PendingAction {
 export function CompaniesView() {
   const { companies, isLoading, suspend, reinstate, updatePaymentProvider, providerErrors, clearProviderError } =
     useCompanyAdmin();
+  const { filterValues, setFilterValue, resetFilters, filteredRows, activeFilterCount } = useTableFilters(
+    companies,
+    COMPANY_SEARCH_FILTERS,
+  );
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [isConfirming, setIsConfirming] = useState(false);
 
@@ -97,9 +119,13 @@ export function CompaniesView() {
 
       <DataTable
         columns={columns}
-        rows={companies}
+        rows={filteredRows}
         getRowKey={(company) => company.id}
         emptyMessage={isLoading ? 'Loading…' : 'No companies yet.'}
+        filters={COMPANY_SEARCH_FILTERS}
+        filterValues={filterValues}
+        onFilterChange={setFilterValue}
+        onFiltersReset={activeFilterCount > 0 ? resetFilters : undefined}
       />
 
       <ConfirmDialog

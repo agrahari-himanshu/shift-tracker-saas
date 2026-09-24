@@ -1,6 +1,14 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Typography } from '@mui/material';
-import { DataTable, DataTableColumn, Loader, useDisclosure, useToast } from '@shift-tracker/ui';
+import {
+  DataTable,
+  DataTableColumn,
+  DataTableFilterDef,
+  Loader,
+  useDisclosure,
+  useTableFilters,
+  useToast,
+} from '@shift-tracker/ui';
 import { ApiError } from '@shift-tracker/api-client';
 import type { TimeLogResponseDto } from '@shift-tracker/types';
 import { useTimeTracking } from '../../hooks/useTimeTracking';
@@ -63,6 +71,29 @@ export function TimeLogsEditorView({ restaurantId }: TimeLogsEditorViewProps) {
     staffList.forEach((staff) => map.set(staff.id, staff.name));
     return map;
   }, [staffList]);
+
+  // Searchable text (staff name) isn't on `TimeLogResponseDto` itself, only
+  // derived via `staffNameById` — so this filter def is rebuilt in a
+  // `useMemo` keyed on that map, rather than a module const, and its
+  // predicate closes over it (frontend TDD §7.2 revision note, 2026-09-24).
+  const timeLogSearchFilters: DataTableFilterDef<TimeLogResponseDto>[] = useMemo(
+    () => [
+      {
+        key: 'q',
+        kind: 'search',
+        label: 'Search time logs',
+        placeholder: 'Search by staff name…',
+        matches: (timeLog, value) =>
+          (staffNameById.get(timeLog.staffId) ?? '').toLowerCase().includes(value.toLowerCase()),
+      },
+    ],
+    [staffNameById],
+  );
+
+  const { filterValues, setFilterValue, resetFilters, filteredRows, activeFilterCount } = useTableFilters(
+    timeLogs,
+    timeLogSearchFilters,
+  );
 
   const editingTimeLog = useMemo(
     () => (editingTimeLogId ? timeLogs.find((timeLog) => timeLog.id === editingTimeLogId) : undefined),
@@ -168,12 +199,16 @@ export function TimeLogsEditorView({ restaurantId }: TimeLogsEditorViewProps) {
       ) : (
         <DataTable
           columns={columns}
-          rows={timeLogs}
+          rows={filteredRows}
           getRowKey={(timeLog) => timeLog.id}
           emptyMessage="No time logs yet."
           virtualize
           estimateRowHeight={TIME_LOG_ROW_ESTIMATE_HEIGHT}
           containerHeight={TIME_LOG_TABLE_CONTAINER_HEIGHT_UNITS}
+          filters={timeLogSearchFilters}
+          filterValues={filterValues}
+          onFilterChange={setFilterValue}
+          onFiltersReset={activeFilterCount > 0 ? resetFilters : undefined}
         />
       )}
 

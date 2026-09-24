@@ -1,5 +1,5 @@
 import { ReactNode, memo } from 'react';
-import { TextField } from '../TextField';
+import { SearchField } from '../SearchField';
 import { Dropdown } from '../Dropdown';
 import { DatePickerInput } from '../DatePickerInput';
 import { Button } from '../Button';
@@ -17,7 +17,7 @@ export interface DataTableFilterBarProps<T> {
 /**
  * Table-toolbar filter row (marine-design-system.md, "Table Page Toolbar" —
  * `.table-toolbar`), composed entirely from existing `packages/ui`
- * `FormField` primitives (`TextField`/`Dropdown`/`DatePickerInput`) rather
+ * `FormField` primitives (`SearchField`/`Dropdown`/`DatePickerInput`) rather
  * than a new input — pure, `React.memo`'d, no state of its own; the caller
  * (typically `useTableFilters`, via `DataTable`'s `filters`/`filterValues`/
  * `onFilterChange` props) owns `values`.
@@ -52,10 +52,11 @@ export const DataTableFilterBar = memo(function DataTableFilterBar<T>({
           const value = values[filter.key] ?? '';
           if (filter.kind === 'search') {
             return (
-              <TextField
+              <SearchField
                 key={filter.key}
                 label={filter.label}
                 value={value}
+                placeholder={filter.placeholder}
                 onChange={(next) => onChange(filter.key, next)}
               />
             );

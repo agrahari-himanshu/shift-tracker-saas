@@ -53,6 +53,18 @@ pnpm db:migrate:dev --skip-generate > /dev/null 2>&1 || true
 echo -e "${GREEN}✅ Migrations complete${NC}"
 echo ""
 
+# Build shared packages (types, api-client, ui, ...) before any dev server
+# starts. The frontend apps and the API resolve these via their built dist/
+# output (see each package's "exports" field), not live source — vite's dev
+# server doesn't watch across the node_modules symlink into packages/*, so a
+# stale or missing dist/ silently serves old code (or 404s) until this runs.
+# `--filter='./packages/*'` scopes this to the shared packages themselves,
+# not the frontend apps' own (unrelated, slower) production build.
+echo -e "${BLUE}📦 Building shared packages (types, api-client, ui, ...)...${NC}"
+pnpm turbo run build --filter='./packages/*'
+echo -e "${GREEN}✅ Shared packages built${NC}"
+echo ""
+
 # Start services in background
 echo -e "${BLUE}🎯 Starting all services...${NC}"
 echo ""

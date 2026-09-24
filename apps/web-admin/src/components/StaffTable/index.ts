@@ -1,2 +1,2 @@
-export { StaffTable } from './StaffTable';
+export { StaffTable, STAFF_SEARCH_FILTERS } from './StaffTable';
 export type { StaffTableProps } from './StaffTable';
