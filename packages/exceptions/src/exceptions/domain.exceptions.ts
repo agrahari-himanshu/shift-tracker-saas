@@ -147,3 +147,25 @@ export class InvalidPinException extends HttpException {
     super({ statusCode: HttpStatus.UNAUTHORIZED, errorCode: 'INVALID_PIN', message: 'Incorrect PIN.' }, HttpStatus.UNAUTHORIZED);
   }
 }
+
+/**
+ * TDD §8.3 (2026-09-24 revision note) — `PATCH /timelogs/:id/correct` refuses a correction
+ * against a `TimeLog` whose `clockInAt` falls inside a `PayrollPeriod` that is currently
+ * `LOCKED`. 409, not 403/400 — the request is well-formed and the actor is authorized to
+ * correct TimeLogs in general; it's the *period's own state* that conflicts with this write,
+ * same "real condition, not an authorization one" reasoning as `AlreadyClockedOutException`/
+ * `EnrollmentCodeAlreadyConsumedException`. The only way past this is the explicit
+ * `POST /payroll-periods/:id/reopen` workflow — never a silent bypass.
+ */
+export class PayrollPeriodLockedException extends HttpException {
+  constructor() {
+    super(
+      {
+        statusCode: HttpStatus.CONFLICT,
+        errorCode: 'PAYROLL_PERIOD_LOCKED',
+        message: 'This TimeLog falls within a locked payroll period and cannot be corrected until the period is reopened.',
+      },
+      HttpStatus.CONFLICT,
+    );
+  }
+}

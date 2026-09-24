@@ -14,4 +14,5 @@ export {
   NoOpenTimeLogException,
   BreakStateConflictException,
   InvalidPinException,
+  PayrollPeriodLockedException,
 } from './exceptions/domain.exceptions';
