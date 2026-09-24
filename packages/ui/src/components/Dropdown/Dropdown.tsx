@@ -35,6 +35,16 @@ export const Dropdown = memo(function Dropdown({
   name,
 }: DropdownProps) {
   const labelId = `dropdown-label-${name ?? label}`;
+  // Unlike `TextField`, `Select` always renders its selected value inside the
+  // box (via `renderValue` below) even before the label has floated — so if
+  // `InputLabel`'s shrink state ever lags one render behind the actual
+  // `value` prop (e.g. `value` arriving from a `react-hook-form` `Controller`
+  // that starts `undefined` before async `initialValues` resolve), the
+  // unshrunk label visually collides with that value text. `TextField` never
+  // shows this because it has nothing rendered to collide with while empty.
+  // Driving `shrink` explicitly off `value` — rather than leaving it to
+  // `MuiFormControl`'s own filled-tracking — removes that race entirely.
+  const hasValue = Array.isArray(value) ? value.length > 0 : value !== '';
 
   const handleChange = (event: SelectChangeEvent<string | string[]>) => {
     onChange(event.target.value as string | string[]);
@@ -42,7 +52,7 @@ export const Dropdown = memo(function Dropdown({
 
   return (
     <StyledFormControl error={Boolean(error)} disabled={disabled} size="small">
-      <InputLabel id={labelId} size="small">
+      <InputLabel id={labelId} size="small" shrink={hasValue || undefined}>
         {label}
       </InputLabel>
       <Select
@@ -52,6 +62,7 @@ export const Dropdown = memo(function Dropdown({
         multiple={multiple}
         value={value}
         size="small"
+        notched={hasValue || undefined}
         onChange={handleChange}
         renderValue={(selected) => {
           const selectedValues = Array.isArray(selected) ? selected : [selected];

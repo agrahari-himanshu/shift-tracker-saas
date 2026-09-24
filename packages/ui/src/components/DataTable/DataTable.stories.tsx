@@ -168,6 +168,39 @@ export const WithFilters: Story = {
 };
 
 /**
+ * Pre-filled search value — shows the `SearchField` clear affordance
+ * (frontend TDD §7.2 revision note, 2026-09-24) alongside the placeholder
+ * fix that lets `WithFilters` above actually render "Search by name…".
+ */
+function WithSearchValuePrefilledExample() {
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({ search: 'co' });
+  const setFilterValue = (key: string, value: string) =>
+    setFilterValues((prev) => ({ ...prev, [key]: value }));
+  const filteredRows = filterableRows.filter((row) =>
+    rowFilters.every((filter) => {
+      const value = filterValues[filter.key] ?? '';
+      return value === '' || filter.matches(row, value);
+    })
+  );
+
+  return (
+    <DataTable
+      columns={columns}
+      rows={filteredRows}
+      getRowKey={(row) => row.id}
+      filters={rowFilters}
+      filterValues={filterValues}
+      onFilterChange={setFilterValue}
+      onFiltersReset={() => setFilterValues({})}
+    />
+  );
+}
+
+export const WithSearchValuePrefilled: Story = {
+  render: () => <WithSearchValuePrefilledExample />,
+};
+
+/**
  * The design system's two-phase empty state (marine-design-system.md, "Empty
  * State — Two-Phase Pattern") — active filters that match zero rows keep the
  * filter bar and column headers visible, unlike the never-had-data `Empty`

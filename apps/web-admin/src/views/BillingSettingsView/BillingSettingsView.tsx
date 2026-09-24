@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Typography } from '@mui/material';
-import { ConfirmDialog, Loader, useDisclosure, useToast } from '@shift-tracker/ui';
-import { InvoiceHistoryTable } from '../../components/InvoiceHistoryTable';
+import { ConfirmDialog, Loader, useDisclosure, useTableFilters, useToast } from '@shift-tracker/ui';
+import { INVOICE_HISTORY_SEARCH_FILTERS, InvoiceHistoryTable } from '../../components/InvoiceHistoryTable';
 import { PlanActionsPanel, type PlanKey } from '../../components/PlanActionsPanel';
 import { PlanSummaryCard } from '../../components/PlanSummaryCard';
 import { UsageLimitList, type UsageLimitItem } from '../../components/UsageLimitList';
@@ -39,6 +39,13 @@ export function BillingSettingsView() {
   const [selectedPlanKey, setSelectedPlanKey] = useState<PlanKey>('PRO');
   const cancelDialog = useDisclosure();
   const toast = useToast();
+  const {
+    filterValues: invoiceFilterValues,
+    setFilterValue: setInvoiceFilterValue,
+    resetFilters: resetInvoiceFilters,
+    filteredRows: filteredInvoices,
+    activeFilterCount: activeInvoiceFilterCount,
+  } = useTableFilters(invoices, INVOICE_HISTORY_SEARCH_FILTERS);
 
   const handleChangePlan = useCallback(() => {
     startCheckout(selectedPlanKey);
@@ -113,11 +120,14 @@ export function BillingSettingsView() {
 
       <Typography variant="h6">Invoices</Typography>
       <InvoiceHistoryTable
-        invoices={invoices}
+        invoices={filteredInvoices}
         isLoading={isLoadingInvoices}
         page={invoicePage}
         pageCount={invoicePageCount}
         onPageChange={setInvoicePage}
+        filterValues={invoiceFilterValues}
+        onFilterChange={setInvoiceFilterValue}
+        onFiltersReset={activeInvoiceFilterCount > 0 ? resetInvoiceFilters : undefined}
       />
 
       <ConfirmDialog

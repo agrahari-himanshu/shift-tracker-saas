@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Typography } from '@mui/material';
 import { Dialog, DialogTitle, DialogContent } from '@mui/material';
-import { Button, useDisclosure } from '@shift-tracker/ui';
+import { Button, useDisclosure, useTableFilters } from '@shift-tracker/ui';
 import { useStaffManagement } from '../../hooks/useStaffManagement';
 import { useTimeTracking } from '../../hooks/useTimeTracking';
-import { StaffTable } from '../../components/StaffTable';
+import { STAFF_SEARCH_FILTERS, StaffTable } from '../../components/StaffTable';
 import { StaffForm } from '../../components/StaffForm';
 import type { StaffFormValues } from '../../components/StaffForm';
 import { AbandonedShiftBanner } from '../../components/AbandonedShiftBanner';
@@ -32,6 +32,10 @@ export interface StaffManagementViewProps {
 export function StaffManagementView({ restaurantId }: StaffManagementViewProps) {
   const { staffList, isLoading, createStaff, updateStaff, deleteStaff } = useStaffManagement(restaurantId);
   const { unresolvedAbandonedTimeLogs } = useTimeTracking(restaurantId);
+  const { filterValues, setFilterValue, resetFilters, filteredRows, activeFilterCount } = useTableFilters(
+    staffList,
+    STAFF_SEARCH_FILTERS,
+  );
   const formDialog = useDisclosure();
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -89,7 +93,15 @@ export function StaffManagementView({ restaurantId }: StaffManagementViewProps) 
         </Button>
       </Header>
 
-      <StaffTable staffList={staffList} isLoading={isLoading} onEdit={handleOpenEdit} onDelete={handleDelete} />
+      <StaffTable
+        staffList={filteredRows}
+        isLoading={isLoading}
+        onEdit={handleOpenEdit}
+        onDelete={handleDelete}
+        filterValues={filterValues}
+        onFilterChange={setFilterValue}
+        onFiltersReset={activeFilterCount > 0 ? resetFilters : undefined}
+      />
 
       <Dialog open={formDialog.isOpen} onClose={formDialog.close}>
         <DialogTitle>{editingStaffId ? 'Edit staff member' : 'Add staff member'}</DialogTitle>

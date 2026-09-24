@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Typography } from '@mui/material';
-import { Button, Loader, useToast } from '@shift-tracker/ui';
+import { Button, Loader, useTableFilters, useToast } from '@shift-tracker/ui';
 import { useReporting } from '../../hooks/useReporting';
 import { useRestaurantManagement } from '../../hooks/useRestaurantManagement';
-import { PayrollReportTable } from '../../components/PayrollReportTable';
+import { PAYROLL_REPORT_SEARCH_FILTERS, PayrollReportTable } from '../../components/PayrollReportTable';
 import { ReportDateRangePicker, localDateToUtcEndOfDay, localDateToUtcStartOfDay } from '../../components/ReportDateRangePicker';
 import { Header, Root, Toolbar } from './PayrollReportView.styles';
 
@@ -51,6 +51,11 @@ export function PayrollReportView({ restaurantId }: PayrollReportViewProps) {
   const toast = useToast();
 
   const { payrollReport, isPayrollLoading, fetchPayrollReport, exportCsv } = useReporting(null, restaurantId);
+  const payrollRows = payrollReport?.rows ?? [];
+  const { filterValues, setFilterValue, resetFilters, filteredRows, activeFilterCount } = useTableFilters(
+    payrollRows,
+    PAYROLL_REPORT_SEARCH_FILTERS,
+  );
 
   const timezone = restaurant?.timezone;
 
@@ -118,7 +123,13 @@ export function PayrollReportView({ restaurantId }: PayrollReportViewProps) {
           Export CSV
         </Button>
       </Toolbar>
-      <PayrollReportTable rows={payrollReport?.rows ?? []} isLoading={isPayrollLoading} />
+      <PayrollReportTable
+        rows={filteredRows}
+        isLoading={isPayrollLoading}
+        filterValues={filterValues}
+        onFilterChange={setFilterValue}
+        onFiltersReset={activeFilterCount > 0 ? resetFilters : undefined}
+      />
     </Root>
   );
 }

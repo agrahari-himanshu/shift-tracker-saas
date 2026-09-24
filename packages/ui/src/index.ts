@@ -20,6 +20,9 @@ export type { AppHeaderProps, AppHeaderNavItem } from './components/AppHeader';
 export { TextField } from './components/TextField';
 export type { TextFieldProps } from './components/TextField';
 
+export { SearchField } from './components/SearchField';
+export type { SearchFieldProps } from './components/SearchField';
+
 export { DatePickerInput } from './components/DatePickerInput';
 export type { DatePickerInputProps } from './components/DatePickerInput';
 
